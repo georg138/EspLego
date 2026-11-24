@@ -1,0 +1,50 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+
+#include "lap_stats.h"
+#include "segmenter.h"
+#include "yaw_filter.h"
+
+namespace tracking {
+
+// The one processing chain: live IMU samples and SD replay both go through
+// feed(), so replayed runs show exactly what live ones would.
+class Pipeline {
+ public:
+  static constexpr int kHistN = 200;          // yaw-rate graph: 200 x 50 ms = 10 s
+  static constexpr float kHistBinS = 0.05f;
+  static constexpr size_t kMaxSegments = 40;
+
+  void reset();  // clears all results, keeps parameters, expected kinks, lap mode
+  void feed(const Sample& s);
+  void lap_mark() { laps.mark(yaw.heading_deg(), last_t_us_); }
+
+  YawFilter yaw;
+  Segmenter seg;
+  LapStats laps;
+
+  const std::deque<Segment>& segments() const { return segments_; }
+  uint32_t segment_count() const { return seg_total_; }
+  int64_t last_t_us() const { return last_t_us_; }
+  uint32_t sample_count() const { return n_; }
+
+  // Decimated yaw-rate history, oldest first.
+  int hist_size() const { return hist_n_ < kHistN ? hist_n_ : kHistN; }
+  float hist_at(int i) const {
+    const int n = hist_size();
+    return hist_[(hist_head_ - n + i + 2 * kHistN) % kHistN];
+  }
+
+ private:
+  std::deque<Segment> segments_;
+  uint32_t seg_total_ = 0, n_ = 0;
+  int64_t last_t_us_ = 0;
+  float hist_[kHistN] = {};
+  int hist_head_ = 0, hist_n_ = 0;
+  int64_t bin_t0_ = 0;
+  float bin_sum_ = 0;
+  int bin_cnt_ = 0;
+};
+
+}  // namespace tracking

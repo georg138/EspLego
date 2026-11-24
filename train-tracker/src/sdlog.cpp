@@ -1,0 +1,310 @@
+#include "sdlog.h"
+
+#include <M5Unified.h>
+#include <SD.h>
+#include <SPI.h>
+#include <esp_heap_caps.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "spsc_ring.h"
+
+namespace sdlog {
+namespace {
+
+constexpr size_t kRing = 4096;       // ~20 s of samples between main loop and SD task
+constexpr size_t kWriteBuf = 4096;   // one SD write per ~4 KB (~65 lines)
+constexpr int kMaxFiles = 64;
+constexpr uint32_t kFlushMs = 1000;  // keeps a power loss to <= 1 s of data
+
+SemaphoreHandle_t g_mtx = nullptr;
+bool g_present = false;
+std::atomic<int64_t> g_free{-1};
+std::atomic<bool> g_free_dirty{false};
+
+tracking::SpscRing<tracking::Sample> g_ring;
+std::atomic<int> g_cmd{0};  // 1 = start, 2 = stop
+std::atomic<bool> g_rec{false}, g_err{false};
+std::atomic<uint32_t> g_bytes{0};
+char g_recname[20] = "";
+volatile uint32_t g_rec_t0_ms = 0, g_rec_t_ms = 0;
+
+struct FileInfo { char name[20]; uint32_t size; };
+FileInfo g_files[kMaxFiles];
+int g_nfiles = 0;
+
+File g_rf;
+char g_rbuf[4096];
+int g_rlen = 0, g_rpos = 0;
+uint32_t g_rsize = 0;
+
+struct Lock {
+  Lock() { bus_lock(); }
+  ~Lock() { bus_unlock(); }
+};
+
+bool mount() {  // caller holds the lock
+  if (g_present) return true;
+  int cs = M5.getPin(m5::pin_name_t::sd_spi_cs);
+  int sck = M5.getPin(m5::pin_name_t::sd_spi_sclk);
+  int miso = M5.getPin(m5::pin_name_t::sd_spi_miso);
+  int mosi = M5.getPin(m5::pin_name_t::sd_spi_mosi);
+  if (cs < 0) cs = 4;      // CoreS3 fallbacks, shared with the LCD bus
+  if (sck < 0) sck = 36;
+  if (miso < 0) miso = 35;
+  if (mosi < 0) mosi = 37;
+  SPI.begin(sck, miso, mosi, cs);
+  g_present = SD.begin(cs, SPI, 25000000);
+  if (g_present) g_free_dirty = true;
+  return g_present;
+}
+
+// parse "run_NNN.csv" -> NNN, or -1
+int run_index(const char* n) {
+  if (strncmp(n, "run_", 4) != 0) return -1;
+  char* e;
+  long v = strtol(n + 4, &e, 10);
+  return (e != n + 4 && strcmp(e, ".csv") == 0) ? int(v) : -1;
+}
+
+// Returns the highest run index (-1 if none). With fill, also loads g_files
+// with the newest kMaxFiles runs; the SD task passes false so it never
+// rewrites the list the UI is reading.
+int scan(bool fill) {  // caller holds the lock
+  if (fill) g_nfiles = 0;
+  int maxidx = -1;
+  File root = SD.open("/");
+  if (!root) { g_present = false; return -1; }
+  for (File f = root.openNextFile(); f; f = root.openNextFile()) {
+    const char* nm = f.name();
+    const int idx = f.isDirectory() ? -1 : run_index(nm);
+    if (idx >= 0) {
+      if (idx > maxidx) maxidx = idx;
+      if (!fill) { f.close(); continue; }
+      FileInfo fi;
+      snprintf(fi.name, sizeof fi.name, "%s", nm);
+      fi.size = f.size();
+      if (g_nfiles < kMaxFiles) {
+        g_files[g_nfiles++] = fi;
+      } else {  // full: replace the lowest-indexed entry if this one is newer
+        int lo = 0;
+        for (int i = 1; i < kMaxFiles; i++)
+          if (run_index(g_files[i].name) < run_index(g_files[lo].name)) lo = i;
+        if (idx > run_index(g_files[lo].name)) g_files[lo] = fi;
+      }
+    }
+    f.close();
+  }
+  root.close();
+  for (int i = 1; fill && i < g_nfiles; i++) {  // insertion sort by run index
+    FileInfo k = g_files[i];
+    int j = i - 1;
+    while (j >= 0 && run_index(g_files[j].name) > run_index(k.name)) { g_files[j + 1] = g_files[j]; j--; }
+    g_files[j + 1] = k;
+  }
+  return maxidx;
+}
+
+void update_free() {  // slow on big cards (walks the FAT): SD task only
+  Lock l;
+  if (g_present) g_free = int64_t(SD.totalBytes()) - int64_t(SD.usedBytes());
+}
+
+void sd_task(void*) {
+  File f;
+  static char buf[kWriteBuf + 128];
+  size_t n = 0;
+  int64_t t0 = -1;
+  uint32_t last_flush = 0;
+  bool open = false;
+
+  auto write_out = [&]() {
+    if (!n || !open) { n = 0; return; }
+    size_t w;
+    { Lock l; w = f.write(reinterpret_cast<uint8_t*>(buf), n); }
+    if (w != n) g_err = true;
+    g_bytes += uint32_t(w);
+    n = 0;
+  };
+  auto close_file = [&]() {
+    write_out();
+    { Lock l; f.close(); }
+    open = false;
+    g_rec = false;
+    g_free_dirty = true;
+  };
+
+  for (;;) {
+    const int cmd = g_cmd.exchange(0);
+    if (cmd == 1 && !open) {
+      int idx;
+      bool ok;
+      {
+        Lock l;
+        ok = mount();
+        idx = ok ? scan(false) + 1 : 0;
+        if (ok) {
+          snprintf(g_recname, sizeof g_recname, "run_%03d.csv", idx);
+          char path[32];
+          snprintf(path, sizeof path, "/%s", g_recname);
+          f = SD.open(path, FILE_WRITE);
+          ok = bool(f);
+        }
+      }
+      g_err = !ok;
+      if (ok) {
+        const char* hdr = "t_us,gx,gy,gz,ax,ay,az\n";
+        { Lock l; f.write(reinterpret_cast<const uint8_t*>(hdr), strlen(hdr)); }
+        g_bytes = strlen(hdr);
+        g_ring.clear();
+        t0 = -1;
+        open = true;
+        g_rec_t0_ms = g_rec_t_ms = millis();
+        last_flush = millis();
+        g_rec = true;
+      }
+    }
+
+    tracking::Sample s;
+    while (open && g_ring.pop(s)) {
+      if (t0 < 0) t0 = s.t_us;
+      n += snprintf(buf + n, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n",
+                    static_cast<long long>(s.t_us - t0), s.gx, s.gy, s.gz, s.ax, s.ay, s.az);
+      g_rec_t_ms = millis();
+      if (n >= kWriteBuf) write_out();
+    }
+
+    if (open) {
+      if (cmd == 2 || g_err) {
+        // main loop stopped pushing before sending the command, so this drains everything
+        while (g_ring.pop(s)) {
+          if (t0 < 0) t0 = s.t_us;
+          n += snprintf(buf + n, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n",
+                        static_cast<long long>(s.t_us - t0), s.gx, s.gy, s.gz, s.ax, s.ay, s.az);
+          if (n >= kWriteBuf) write_out();
+        }
+        close_file();
+      } else if (millis() - last_flush >= kFlushMs) {
+        write_out();
+        { Lock l; f.flush(); }
+        last_flush = millis();
+      }
+    }
+
+    if (!open && g_free_dirty.exchange(false)) update_free();
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+}  // namespace
+
+void bus_lock() { if (g_mtx) xSemaphoreTake(g_mtx, portMAX_DELAY); }
+void bus_unlock() { if (g_mtx) xSemaphoreGive(g_mtx); }
+
+void begin() {
+  g_mtx = xSemaphoreCreateMutex();
+  auto* store = static_cast<tracking::Sample*>(
+      heap_caps_malloc(kRing * sizeof(tracking::Sample), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!store)
+    store = static_cast<tracking::Sample*>(malloc(kRing * sizeof(tracking::Sample)));
+  g_ring.init(store, store ? kRing : 2);
+  { Lock l; mount(); }
+  xTaskCreatePinnedToCore(sd_task, "sdlog", 6144, nullptr, 1, nullptr, 0);
+}
+
+bool present() { return g_present; }
+
+void start_recording() { g_cmd = 1; }
+void stop_recording() {
+  g_rec = false;  // main loop stops pushing; the task then drains and closes
+  g_cmd = 2;
+}
+bool recording() { return g_rec; }
+void push(const tracking::Sample& s) { if (g_rec) g_ring.push(s); }
+const char* rec_name() { return g_recname; }
+uint32_t rec_bytes() { return g_bytes; }
+uint32_t rec_seconds() { return (g_rec_t_ms - g_rec_t0_ms) / 1000; }
+size_t rec_dropped() { return g_ring.dropped(); }
+bool rec_error() { return g_err; }
+int64_t free_bytes() {
+  const int64_t f = g_free;
+  return f < 0 ? -1 : f - int64_t(g_rec ? g_bytes.load() : 0);
+}
+
+void refresh_list() {
+  Lock l;
+  if (!mount()) { g_nfiles = 0; return; }
+  scan(true);
+}
+int file_count() { return g_nfiles; }
+const char* file_name(int i) { return (i >= 0 && i < g_nfiles) ? g_files[i].name : ""; }
+uint32_t file_size(int i) { return (i >= 0 && i < g_nfiles) ? g_files[i].size : 0; }
+
+bool replay_open(const char* name) {
+  replay_close();
+  char path[40];
+  snprintf(path, sizeof path, "/%s", name);
+  Lock l;
+  if (!mount()) return false;
+  g_rf = SD.open(path, FILE_READ);
+  if (!g_rf) return false;
+  g_rsize = g_rf.size();
+  g_rlen = g_rpos = 0;
+  return true;
+}
+
+void replay_close() {
+  Lock l;
+  if (g_rf) g_rf.close();
+}
+
+static bool parse_line(char* line, tracking::Sample& s) {
+  char* e;
+  const long long t = strtoll(line, &e, 10);
+  if (e == line || *e != ',') return false;  // header or garbage
+  float v[6];
+  for (int i = 0; i < 6; i++) {
+    char* p = e + 1;
+    v[i] = strtof(p, &e);
+    if (e == p) return false;
+  }
+  s.t_us = t;
+  s.gx = v[0]; s.gy = v[1]; s.gz = v[2];
+  s.ax = v[3]; s.ay = v[4]; s.az = v[5];
+  return true;
+}
+
+bool replay_next(tracking::Sample& s) {
+  if (!g_rf) return false;
+  for (;;) {
+    char* nl = static_cast<char*>(memchr(g_rbuf + g_rpos, '\n', g_rlen - g_rpos));
+    if (!nl) {
+      const int rem = g_rlen - g_rpos;
+      memmove(g_rbuf, g_rbuf + g_rpos, rem);
+      g_rpos = 0;
+      g_rlen = rem;
+      if (g_rlen >= int(sizeof g_rbuf) - 1) { g_rlen = 0; continue; }  // a line this long is junk
+      int got;
+      { Lock l; got = g_rf.read(reinterpret_cast<uint8_t*>(g_rbuf) + g_rlen, sizeof g_rbuf - g_rlen); }
+      if (got <= 0) return false;
+      g_rlen += got;
+      continue;
+    }
+    *nl = 0;
+    char* line = g_rbuf + g_rpos;
+    g_rpos = int(nl - g_rbuf) + 1;
+    if (parse_line(line, s)) return true;
+  }
+}
+
+float replay_progress() {
+  if (!g_rf || g_rsize == 0) return 1.0f;
+  float p;
+  { Lock l; p = float(g_rf.position()) / float(g_rsize); }
+  return p > 1 ? 1 : p;
+}
+
+}  // namespace sdlog

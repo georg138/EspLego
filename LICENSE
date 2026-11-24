@@ -14,6 +14,10 @@ published under the MIT license.
 
 Both MIT and GPLv3 licenses are attached to this document.
 
+Exception: everything under `train-tracker/` (including its C++ sources) is
+published under the MIT license. It is a separate PlatformIO/Arduino firmware
+built on M5Unified/M5GFX (both MIT) and contains nothing derived from ESPHome.
+
 ## MIT License
 
 Copyright (c) 2026 EspLego

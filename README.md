@@ -135,6 +135,7 @@ esphome/
 external_components/lwp3_hub/   the custom LWP3 BLE component (protocol, hub lifecycle, number/button platforms)
 docs/                  BLE MAC scanning guide, GPIO pin plan
 PLAN.md                full build history and architecture rationale
+train-tracker/         separate PlatformIO/Arduino firmware (M5Stack CoreS3): on-train IMU position tracking, see train-tracker/README.md
 ```
 
 ## Setup

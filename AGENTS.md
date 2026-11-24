@@ -66,6 +66,13 @@ already gitignored.
 resolves `!secret` relative to the config file's directory, not the repo
 root.
 
+**`train-tracker/`** is a separate, non-ESPHome firmware (PlatformIO +
+Arduino + M5Unified, M5Stack CoreS3; on-train IMU position tracking, MIT).
+Work from inside that directory with the same venv's `pio`
+(`.venv/bin/pio`): `pio test -e native` runs the host unit tests of the pure
+C++ in `lib/tracking/`, `pio run -e cores3` builds the firmware. See
+`train-tracker/README.md`.
+
 ## Architecture
 
 ### `external_components/lwp3_hub/` — the custom component
