@@ -1,0 +1,265 @@
+#include <unity.h>
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "lap_stats.h"
+#include "pipeline.h"
+#include "segmenter.h"
+#include "sim.h"
+#include "spsc_ring.h"
+#include "yaw_filter.h"
+
+using namespace tracking;
+
+void setUp() {}
+void tearDown() {}
+
+static int count_of(const std::string& hay, const std::string& needle) {
+  int n = 0;
+  for (size_t p = hay.find(needle); p != std::string::npos; p = hay.find(needle, p + 1)) ++n;
+  return n;
+}
+
+// ---------------- yaw_filter ----------------
+
+void test_bias_calibrated_while_parked() {
+  Pipeline p;
+  Sim s;
+  s.run(p, 3.0f, 0, false);
+  TEST_ASSERT_TRUE(p.yaw.calibrated());
+  TEST_ASSERT_TRUE(p.yaw.stationary());
+  TEST_ASSERT_FLOAT_WITHIN(0.1f, 0.8f, p.yaw.bias_dps());
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, p.yaw.heading_deg());
+  s.run(p, 30.0f, 0, false);  // a parked train must not drift
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, p.yaw.heading_deg());
+}
+
+void test_heading_after_calibration() {
+  Pipeline p;
+  Sim s;
+  s.run(p, 2.5f, 0, false);
+  s.run(p, 4.0f, 45.0f);  // 180 deg left
+  s.run(p, 1.0f, 0);
+  TEST_ASSERT_FLOAT_WITHIN(3.0f, 180.0f, p.yaw.heading_deg());
+}
+
+void test_yaw_axis_follows_gravity() {
+  Pipeline p;
+  Sim s;
+  s.up_axis = 0;  // device standing on its side, gravity on -x
+  s.up_sign = -1;
+  s.run(p, 2.5f, 0, false);
+  TEST_ASSERT_EQUAL_INT(0, p.yaw.axis());
+  TEST_ASSERT_EQUAL_INT(-1, p.yaw.axis_sign());
+  s.run(p, 2.0f, -45.0f);  // 90 deg right
+  s.run(p, 0.5f, 0);
+  TEST_ASSERT_FLOAT_WITHIN(3.0f, -90.0f, p.yaw.heading_deg());
+}
+
+void test_heading_with_jittery_timestamps() {
+  Pipeline p;
+  Sim s;
+  s.jitter = 0.4f;
+  s.run(p, 2.5f, 0, false);
+  s.run(p, 2.0f, 45.0f);
+  s.run(p, 0.5f, 0);
+  TEST_ASSERT_FLOAT_WITHIN(3.0f, 90.0f, p.yaw.heading_deg());
+}
+
+void test_slow_rotation_is_not_stationary() {
+  Pipeline p;
+  Sim s;
+  s.vib_g = 0;
+  s.run(p, 3.0f, 8.0f, false);  // hand-turned slowly, no vibration
+  TEST_ASSERT_FALSE(p.yaw.stationary());
+}
+
+// ---------------- segmenter ----------------
+
+static void run_track(Pipeline& p, Sim& s, const std::vector<Phase>& ph) {
+  s.run(p, 2.5f, 0, false);
+  s.run(p, ph);
+  s.run(p, 2.0f, 0);
+}
+
+void test_oval_segments() {
+  Pipeline p;
+  Sim s;
+  run_track(p, s, {{2, 0}, curve(8, 45), {2, 0}, curve(8, 45), {2, 0}});
+  int curves = 0;
+  for (const auto& g : p.segments()) {
+    if (g.type == SegType::CURVE_L) {
+      ++curves;
+      TEST_ASSERT_EQUAL_INT(8, g.pieces);
+      TEST_ASSERT_FALSE(g.kink);
+      TEST_ASSERT_FLOAT_WITHIN(8.0f, 180.0f, g.angle_deg);
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(2, curves);
+  TEST_ASSERT_FLOAT_WITHIN(6.0f, 360.0f, p.yaw.heading_deg());
+}
+
+void test_right_curve_and_kink() {
+  Pipeline p;
+  Sim s;
+  run_track(p, s, {{2, 0}, curve(1, -40), {2, 0}, curve(3, 40), {2, 0}});
+  const Segment* k = nullptr;
+  const Segment* l = nullptr;
+  for (const auto& g : p.segments()) {
+    if (g.type == SegType::CURVE_R) k = &g;
+    if (g.type == SegType::CURVE_L) l = &g;
+  }
+  TEST_ASSERT_NOT_NULL(k);
+  TEST_ASSERT_NOT_NULL(l);
+  TEST_ASSERT_EQUAL_INT(1, k->pieces);
+  TEST_ASSERT_TRUE(k->kink);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, -22.5f, k->angle_rounded);
+  TEST_ASSERT_EQUAL_INT(3, l->pieces);
+  TEST_ASSERT_FALSE(l->kink);
+}
+
+void test_slow_kink_detected() {
+  Pipeline p;
+  Sim s;
+  run_track(p, s, {{2, 0}, curve(1, 20), {2, 0}});
+  int kinks = 0;
+  for (const auto& g : p.segments()) kinks += g.kink;
+  TEST_ASSERT_EQUAL_INT(1, kinks);
+}
+
+void test_bump_is_ignored() {
+  Pipeline p;
+  Sim s;
+  run_track(p, s, {{2, 0}, {0.1f, 60}, {2, 0}});
+  for (const auto& g : p.segments()) TEST_ASSERT_EQUAL(SegType::STRAIGHT, g.type);
+}
+
+void test_r40_vs_r56() {
+  Pipeline p;
+  Sim s;
+  const float r40 = 45.0f, r56 = 45.0f / 1.4f;
+  run_track(p, s, {{1, 0}, curve(4, r40), {1, 0}, curve(4, r56), {1, 0}, curve(4, r40),
+                   {1, 0}, curve(4, r56), {1, 0}});
+  int n40 = 0, n56 = 0;
+  for (const auto& g : p.segments()) {
+    if (g.type == SegType::STRAIGHT) continue;
+    TEST_ASSERT_EQUAL_INT(4, g.pieces);
+    if (!g.radius_certain) continue;  // the very first curve has no reference yet
+    (g.radius == Radius::R40 ? n40 : n56)++;
+    // rate decides: 45 -> R40, 32 -> R56
+    TEST_ASSERT_EQUAL(g.mean_rate > 38.0f ? Radius::R40 : Radius::R56, g.radius);
+  }
+  TEST_ASSERT_TRUE(n40 >= 1);
+  TEST_ASSERT_TRUE(n56 >= 1);
+}
+
+void test_single_radius_is_uncertain() {
+  Pipeline p;
+  Sim s;
+  run_track(p, s, {{1, 0}, curve(4, 45), {1, 0}, curve(4, 45), {1, 0}});
+  for (const auto& g : p.segments())
+    if (g.type != SegType::STRAIGHT) {
+      TEST_ASSERT_FALSE(g.radius_certain);
+      TEST_ASSERT_EQUAL(Radius::R40, g.radius);
+    }
+}
+
+// ---------------- lap_stats ----------------
+
+// lap = straight, 7 pieces, straight, 1-piece kink, straight, 8 pieces = 360 deg
+static std::vector<Phase> kink_lap() {
+  return {{2, 0}, curve(7, 45), {2, 0}, curve(1, 45), {2, 0}, curve(8, 45)};
+}
+
+void test_manual_laps_with_kinks() {
+  Pipeline p;
+  p.laps.set_expected_kinks(1);
+  Sim s;
+  s.run(p, 2.5f, 0, false);
+  p.lap_mark();  // start of lap 1
+  for (int lap = 0; lap < 3; lap++) {
+    s.run(p, kink_lap());
+    s.run(p, 1.0f, 0);
+    p.lap_mark();
+  }
+  s.run(p, 1.0f, 0);
+  TEST_ASSERT_EQUAL_INT(3, p.laps.lap_count());
+  for (const auto& l : p.laps.history()) {
+    TEST_ASSERT_EQUAL_INT(1, l.kinks);
+    TEST_ASSERT_TRUE(l.heading_error_deg < 6.0f);
+    TEST_ASSERT_EQUAL_INT(1, count_of(l.sequence, "L7"));
+    TEST_ASSERT_EQUAL_INT(1, count_of(l.sequence, "L1k"));
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 100.0f, p.laps.kink_rate_pct());
+  TEST_ASSERT_TRUE(p.laps.mean_heading_error_deg() < 6.0f);
+}
+
+void test_auto_lap_closes_on_360() {
+  Pipeline p;
+  p.laps.set_mode(LapStats::Mode::AUTO);
+  Sim s;
+  s.run(p, 2.5f, 0, false);
+  for (int i = 0; i < 3; i++) s.run(p, {{2, 0}, curve(8, 45), {2, 0}, curve(8, 45)});
+  s.run(p, 2.0f, 0);
+  TEST_ASSERT_TRUE(p.laps.lap_count() >= 2);
+  for (const auto& l : p.laps.history()) {
+    TEST_ASSERT_FLOAT_WITHIN(15.0f, 360.0f, l.heading_deg);
+    TEST_ASSERT_EQUAL_INT(2, count_of(l.sequence, "L8"));  // curve in progress stays in lap
+  }
+}
+
+void test_lap_totals_do_not_count_extra_kinks() {
+  LapStats ls;
+  ls.set_expected_kinks(2);
+  Segment k;
+  k.type = SegType::CURVE_L;
+  k.pieces = 1;
+  k.kink = true;
+  k.angle_deg = k.angle_rounded = 22.5f;
+  ls.mark(0, 0);
+  ls.on_segment(k);  // lap 1: 1 of 2
+  ls.mark(358.0f, 1000000);
+  ls.on_segment(k);
+  ls.on_segment(k);
+  ls.on_segment(k);  // lap 2: 3 detected, 2 expected
+  ls.mark(724.0f, 2000000);
+  TEST_ASSERT_EQUAL_INT(2, ls.lap_count());
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 75.0f, ls.kink_rate_pct());  // (1+2)/4
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 4.0f, ls.mean_heading_error_deg());  // (2 + 6) / 2
+}
+
+void test_ring() {
+  static int store[4];
+  SpscRing<int> r;
+  r.init(store, 4);
+  for (int i = 0; i < 6; i++) r.push(i);
+  TEST_ASSERT_EQUAL_UINT(2, r.dropped());
+  int v;
+  for (int i = 0; i < 4; i++) {
+    TEST_ASSERT_TRUE(r.pop(v));
+    TEST_ASSERT_EQUAL_INT(i, v);
+  }
+  TEST_ASSERT_FALSE(r.pop(v));
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_bias_calibrated_while_parked);
+  RUN_TEST(test_heading_after_calibration);
+  RUN_TEST(test_yaw_axis_follows_gravity);
+  RUN_TEST(test_heading_with_jittery_timestamps);
+  RUN_TEST(test_slow_rotation_is_not_stationary);
+  RUN_TEST(test_oval_segments);
+  RUN_TEST(test_right_curve_and_kink);
+  RUN_TEST(test_slow_kink_detected);
+  RUN_TEST(test_bump_is_ignored);
+  RUN_TEST(test_r40_vs_r56);
+  RUN_TEST(test_single_radius_is_uncertain);
+  RUN_TEST(test_manual_laps_with_kinks);
+  RUN_TEST(test_auto_lap_closes_on_360);
+  RUN_TEST(test_lap_totals_do_not_count_extra_kinks);
+  RUN_TEST(test_ring);
+  return UNITY_END();
+}

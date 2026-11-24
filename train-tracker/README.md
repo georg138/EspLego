@@ -1,0 +1,133 @@
+# train-tracker
+
+Firmware for an **M5Stack CoreS3** that rides on a LEGO train and watches its
+own gyro. The long-term goal is to learn the track layout from the pattern of
+curves (LEGO R40 and BlueBrixx R56 curve pieces, both 22.5 deg; manual switches
+whose diverging branch starts with a 22.5 deg R40 kink; no magnets or markers)
+and to tell where the train is. Plain PlatformIO + Arduino + M5Unified, no
+ESPHome, nothing shared with the rest of this repo. MIT licensed.
+
+**This is Phase 1: record IMU data and show, on the device's own screen,
+whether curves, R40 vs R56 and the switch kink are clearly detectable.** Learning
+the layout and the position (phases 2-4) come only if the numbers below say go.
+
+## Build, test, flash
+
+Uses the PlatformIO already in the repo venv. Run from `train-tracker/`.
+
+```sh
+export SSL_CERT_FILE=$(../.venv/bin/python -m certifi)   # only if downloads fail with SSL errors
+export REQUESTS_CA_BUNDLE=$SSL_CERT_FILE
+
+../.venv/bin/pio test -e native          # host unit tests (pure C++ in lib/tracking)
+../.venv/bin/pio run -e cores3           # build the firmware
+../.venv/bin/pio run -e cores3 -t upload # flash over USB
+../.venv/bin/pio device monitor          # serial console (USB CDC)
+```
+
+### Wi-Fi and OTA
+
+Copy `include/secrets.h.example` to `include/secrets.h` (gitignored) and fill in
+the Wi-Fi credentials, a hostname per train (`esplego-tracker-1`, ...) and an
+OTA password. Flash that once over USB; after that:
+
+```sh
+OTA_PASSWORD=... ../.venv/bin/pio run -e cores3-ota -t upload                 # esplego-tracker-1.local
+OTA_PASSWORD=... ../.venv/bin/pio run -e cores3-ota -t upload --upload-port esplego-tracker-2.local
+```
+
+A dot on the LIVE button shows the state: yellow = connecting, green = OTA
+ready (the IP is printed on the serial console). During an upload the screen
+shows the progress, a running SD recording is stopped and IMU sampling pauses.
+Without `secrets.h` the firmware builds with Wi-Fi off (USB flashing only).
+
+## What is where
+
+- `lib/tracking/` pure C++17, no Arduino: `yaw_filter` (bias calibration while
+  parked, smoothing, heading), `segmenter` (straight / left / right, 22.5 deg
+  rounding, kink flag, R40 vs R56), `lap_stats` (per-lap sequence, heading error,
+  kink counts), `pipeline` (the chain of the three, used for live **and** replay),
+  `spsc_ring`. Unit-tested on the host with simulated ovals.
+- `src/imu_task` BMI270 sampling at 200 Hz in its own task; `src/sdlog` CSV
+  recording and replay; `src/ui` the screens; `src/settings` NVS-stored thresholds; `src/net` Wi-Fi + OTA
+  (ESP-NOW reporting to the controller comes here in phase 4).
+
+## Screens
+
+Four buttons along the bottom edge.
+
+- **LIVE** yaw-rate graph of the last 10 s with the curve enter/exit
+  thresholds (red dashed), heading as a compass needle plus number, current
+  state S/L/R with R40/R56 tag and live angle while in a curve, calibration
+  status (bias, "STATIONARY" / "moving", yaw axis picked from gravity).
+- **SEGS** most recent segments, newest first: type, angle rounded to 22.5 deg,
+  radius tag, duration, mean rate, KINK marker. A tag with `?` (e.g. `R40?`)
+  means only one turn-rate cluster has been seen recently, so R40 is just the
+  default, not a measurement.
+- **LAP** lap mark button (or auto lap at 360 deg of heading; MODE button),
+  sequence of the current and last lap, heading error, kinks detected vs
+  expected (set expected with +/-), running totals and a GO / NO GO verdict.
+- **REC** start/stop recording to microSD (`run_NNN.csv`), SD status and free
+  space, file picker, replay at 1x/4x/16x, RESET (clears heading, segments,
+  laps), and +/- for curve enter / exit / min duration (stored in NVS, loaded at
+  boot). While a replay is loaded, LIVE/SEGS/LAP show the replayed run under a
+  red **REPLAY** banner and live samples are ignored; press STOP to go back to live.
+
+Sequence notation: `S` straight, `L4` = left curve of 4 pieces (4 x 22.5 deg),
+`R1k` = right curve of 1 piece flagged as a possible switch kink, `w` suffix =
+wide (R56), e.g. `S L8 S R1k L7w`.
+
+## Phase 1 test runs
+
+Mount the device (see below), power it, **hold the train still for ~1.5 s**
+until LIVE says STATIONARY (the gyro bias is measured then; nothing is
+integrated before that). Then, for each of these layouts, at **three speeds**
+(slow, medium, fast; note them), record a run:
+
+1. R40 oval (only LEGO R40 curves)
+2. R56 oval (only BlueBrixx R56 curves)
+3. mixed lap (R40 and R56 curves in one lap)
+4. a switch in both positions (straight and diverging), several passes each
+
+Procedure per run: REC > start, tap LAP MARK at one fixed reference point on
+the track each time the train passes it (the first tap starts lap 1), at least
+5 laps, then stop REC. Set the expected number of kinks per lap on the LAP
+screen first (for a lap through a switch that takes the diverging branch: 1).
+You can also evaluate live without recording, and later replay the files at 4x
+or 16x to try other thresholds without driving again.
+
+## Reading the go / no-go numbers (LAP screen)
+
+- **Kinks %** = detected kinks / expected kinks over all closed laps (a lap with
+  more detections than expected does not raise it). Go: **> 95 %**.
+- **Hdg err** = mean over laps of the distance of the lap's accumulated heading
+  from the nearest multiple of 360 deg. Go: **< 10 deg per lap**. This number is
+  only meaningful with manual lap marks: in AUTO mode the lap ends at 360 deg by
+  construction, so there it shows how far the pieces' raw angles are from whole
+  22.5 deg steps instead.
+- Also check on SEGS: curves come out as whole pieces (8 per half oval...),
+  R40 and R56 curves get different tags in the mixed lap (ratio ~1.4 in turn
+  rate at equal speed), and the switch's diverging branch shows a 1-piece KINK.
+- The radius tag compares a curve's mean rate with the other curves of the last
+  ~40 s, so it needs both radii in that window and a roughly constant speed.
+
+If the numbers are bad, first try the thresholds on REC (replay again after each
+change), then the mounting, before giving up on the approach.
+
+## Mounting
+
+- Flat (screen up or down is fine, the yaw axis is picked from gravity at
+  standstill, but it must not tilt while driving) and **stiff**: a wobbling
+  mount smears the yaw rate and adds noise. Tape/clamp rather than rubber.
+- As far as practical away from the motors' vibration; the train must be
+  parked (motors off) for the first calibration second.
+- Re-calibration happens automatically every time the train stands still for 1 s.
+
+## Not verified on hardware yet
+
+The firmware has been compiled and the algorithms unit-tested, but not run on a
+CoreS3: the BMI270 rate registers written in `imu_task.cpp` (200 Hz, performance
+mode), the `M5.Imu` units (g, deg/s), SD + LCD sharing SPI pins (guarded by one
+mutex), touch coordinates and the screen layouts. Check that LIVE shows ~200 Hz,
+that standing still reads STATIONARY with a small bias, and that turning the
+device by hand by 90 deg reads 90 deg +-3.

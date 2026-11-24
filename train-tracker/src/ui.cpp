@@ -1,0 +1,559 @@
+#include "ui.h"
+
+#include <M5Unified.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "app.h"
+#include "imu_task.h"
+#include "net.h"
+#include "sdlog.h"
+
+using namespace tracking;
+
+namespace ui {
+namespace {
+
+constexpr int W = 320, H = 240, NAV_Y = 206, NAV_H = H - NAV_Y;
+constexpr uint32_t kFrameMs = 100;
+
+constexpr uint16_t rgb(int r, int g, int b) {
+  return uint16_t(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+constexpr uint16_t BLACK = 0, WHITE = 0xFFFF, GREY = rgb(130, 130, 130), DARK = rgb(40, 40, 40),
+                   MID = rgb(70, 70, 70), RED = rgb(220, 50, 40), GREEN = rgb(40, 200, 80),
+                   YELLOW = rgb(250, 210, 40), CYAN = rgb(60, 200, 230), ORANGE = rgb(250, 140, 30),
+                   BLUE = rgb(50, 110, 230), DKRED = rgb(120, 30, 30);
+
+constexpr int BANNER_X = 184;
+
+struct R {
+  int x, y, w, h;
+  bool in(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+
+enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_REC };
+const char* const kNavLabel[4] = {"LIVE", "SEGS", "LAP", "REC"};
+
+M5Canvas cv(&M5.Display);
+bool g_ok = false;
+Screen scr = S_LIVE;
+uint32_t last_draw = 0;
+int sel_file = -1;
+
+// ---- text helpers ('~' in a string draws a degree sign; Font2 has no glyph for it) ----
+
+int tw(const char* s) {
+  int w = 0;
+  char tmp[64];
+  for (const char* p = s; *p;) {
+    const char* q = strchr(p, '~');
+    size_t len = q ? size_t(q - p) : strlen(p);
+    if (len > 63) len = 63;
+    memcpy(tmp, p, len);
+    tmp[len] = 0;
+    w += cv.textWidth(tmp);
+    if (!q) break;
+    w += 6;
+    p = q + 1;
+  }
+  return w;
+}
+
+// align: 0 left, 1 centre, 2 right
+void put(int x, int y, const char* s, uint16_t col, int align = 0) {
+  if (align == 1) x -= tw(s) / 2;
+  else if (align == 2) x -= tw(s);
+  cv.setTextColor(col);
+  const int fh = cv.fontHeight();
+  const int r = fh >= 24 ? 3 : 2;
+  char tmp[64];
+  for (const char* p = s; *p;) {
+    const char* q = strchr(p, '~');
+    size_t len = q ? size_t(q - p) : strlen(p);
+    if (len > 63) len = 63;
+    memcpy(tmp, p, len);
+    tmp[len] = 0;
+    cv.setCursor(x, y);
+    cv.print(tmp);
+    x += cv.textWidth(tmp);
+    if (!q) break;
+    cv.drawCircle(x + r, y + r + 1, r, col);
+    x += 2 * r + 2;
+    p = q + 1;
+  }
+}
+
+void small() { cv.setFont(&fonts::Font0); }
+void normal() { cv.setFont(&fonts::Font2); }
+void big() { cv.setFont(&fonts::Font4); }
+
+void button(const R& r, const char* label, uint16_t fill, bool enabled = true,
+            uint16_t txt = WHITE) {
+  cv.fillRoundRect(r.x, r.y, r.w, r.h, 5, enabled ? fill : DARK);
+  put(r.x + r.w / 2, r.y + (r.h - cv.fontHeight()) / 2, label, enabled ? txt : GREY, 1);
+}
+
+void fmt_bytes(char* out, size_t n, int64_t b) {
+  if (b < 0) snprintf(out, n, "?");
+  else if (b >= (1LL << 30)) snprintf(out, n, "%.1f GB", b / double(1LL << 30));
+  else if (b >= (1 << 20)) snprintf(out, n, "%.1f MB", b / double(1 << 20));
+  else snprintf(out, n, "%d KB", int(b >> 10));
+}
+
+// ---- shared pieces ----
+
+// Right-hand replay banner; the one thing that must never be missed.
+void replay_banner() {
+  if (!g_replay.loaded) return;
+  cv.fillRect(BANNER_X, 0, W - BANNER_X, 22, RED);
+  normal();
+  char s[40];
+  if (g_replay.active) snprintf(s, sizeof s, "REPLAY %dx  %d%%", g_replay.speed, int(g_replay.progress * 100));
+  else snprintf(s, sizeof s, "REPLAY END");
+  put(W - 6, 3, s, WHITE, 2);
+}
+
+void header(const char* title) {
+  cv.fillRect(0, 0, W, 22, DARK);
+  normal();
+  put(6, 3, title, WHITE);
+  replay_banner();
+}
+
+const char* radius_tag(Radius r, bool certain, char* buf, size_t n) {
+  snprintf(buf, n, "%s%s", r == Radius::R40 ? "R40" : "R56", certain ? "" : "?");
+  return buf;
+}
+
+// ---- Live ----
+
+void draw_live() {
+  cv.fillRect(0, 0, W, 22, DARK);
+  const SegType st = g_pipe.seg.state();
+  const uint16_t scol = st == SegType::STRAIGHT ? MID : (st == SegType::CURVE_L ? BLUE : ORANGE);
+  cv.fillRect(0, 0, 36, 22, scol);
+  big();
+  // the 26 px font is taller than the bar, so nudge it up
+  put(18, -2, st == SegType::STRAIGHT ? "S" : (st == SegType::CURVE_L ? "L" : "R"), WHITE, 1);
+  normal();
+  char b[48], tag[8];
+  if (st == SegType::STRAIGHT) {
+    put(44, 3, "straight", WHITE);
+  } else {
+    bool cert;
+    const Radius r = g_pipe.seg.live_radius(&cert);
+    snprintf(b, sizeof b, "%s  %.0f~  %.1fs", radius_tag(r, cert, tag, sizeof tag),
+             std::fabs(g_pipe.seg.live_angle_deg()), g_pipe.seg.live_duration_s());
+    put(44, 3, b, YELLOW);
+  }
+  if (g_replay.loaded) replay_banner();
+  else put(W - 6, 3, "LIVE", GREEN, 2);
+
+  // --- yaw-rate graph, 10 s ---
+  const int gx = 0, gy = 24, gw = 220, gh = 110, cy = gy + gh / 2;
+  cv.drawRect(gx, gy, gw, gh, MID);
+  const int n = g_pipe.hist_size();
+  float mx = 0;
+  for (int i = 0; i < n; i++) mx = std::fmax(mx, std::fabs(g_pipe.hist_at(i)));
+  const float steps[] = {40, 60, 80, 100, 150, 250};
+  float ymax = steps[5];
+  for (float s : steps)
+    if (mx * 1.1f <= s) { ymax = s; break; }
+  const float en = g_settings.enter_dps, ex = g_settings.exit_dps;
+  const float sc = (gh / 2 - 3) / ymax;
+  cv.drawFastHLine(gx + 1, cy, gw - 2, MID);
+  for (int x = gx + 1; x < gx + gw - 1; x += 6) {  // dashed thresholds
+    cv.drawFastHLine(x, cy - int(en * sc), 3, RED);
+    cv.drawFastHLine(x, cy + int(en * sc), 3, RED);
+    cv.drawFastHLine(x, cy - int(ex * sc), 2, DKRED);
+    cv.drawFastHLine(x, cy + int(ex * sc), 2, DKRED);
+  }
+  const float step = float(gw - 3) / (Pipeline::kHistN - 1);
+  int px = 0, py = 0;
+  for (int i = 0; i < n; i++) {
+    const int x = gx + gw - 2 - int((n - 1 - i) * step);
+    int y = cy - int(g_pipe.hist_at(i) * sc);
+    y = y < gy + 1 ? gy + 1 : (y > gy + gh - 2 ? gy + gh - 2 : y);
+    if (i) cv.drawLine(px, py, x, y, CYAN);
+    px = x;
+    py = y;
+  }
+  small();
+  snprintf(b, sizeof b, "+-%.0f dps", ymax);
+  put(gx + 3, gy + 3, b, GREY);
+  put(gx + gw - 3, gy + gh - 11, "10 s", GREY, 2);
+  normal();
+
+  // --- compass ---
+  const int ccx = 272, ccy = 66, cr = 38;
+  cv.drawCircle(ccx, ccy, cr, GREY);
+  small();
+  put(ccx, ccy - cr - 10, "N", GREY, 1);
+  normal();
+  const float hd = g_pipe.yaw.heading_deg();
+  // left turns are positive, so the needle swings counter-clockwise
+  const float a = -hd * float(M_PI) / 180.0f;
+  const int tx = ccx + int(std::sin(a) * (cr - 4)), ty = ccy - int(std::cos(a) * (cr - 4));
+  cv.drawLine(ccx, ccy, tx, ty, RED);
+  cv.drawLine(ccx + 1, ccy, tx + 1, ty, RED);
+  cv.drawLine(ccx, ccy, ccx - (tx - ccx) / 3, ccy - (ty - ccy) / 3, WHITE);
+  cv.fillCircle(ccx, ccy, 3, WHITE);
+  snprintf(b, sizeof b, "%+.1f~", hd);
+  big();
+  put(ccx, 108, b, WHITE, 1);
+  normal();
+  float wrapped = std::fmod(hd, 360.0f);
+  if (wrapped < 0) wrapped += 360.0f;
+  snprintf(b, sizeof b, "%.0f~ of 360", wrapped);
+  put(ccx, 136, b, GREY, 1);
+
+  // --- status lines ---
+  snprintf(b, sizeof b, "rate %+6.1f~/s", g_pipe.yaw.yaw_rate_dps());
+  put(6, 140, b, WHITE);
+  if (!g_pipe.yaw.calibrated()) {
+    put(6, 158, "CALIBRATING - hold still", YELLOW);
+    cv.drawRect(6, 178, 150, 8, YELLOW);
+    cv.fillRect(6, 178, int(150 * g_pipe.yaw.calib_progress()), 8, YELLOW);
+  } else {
+    const char ax = "XYZ"[g_pipe.yaw.axis()];
+    snprintf(b, sizeof b, "%s  bias %+.2f~/s  yaw %c%c",
+             g_pipe.yaw.stationary() ? "STATIONARY" : "moving",
+             g_pipe.yaw.bias_dps(), g_pipe.yaw.axis_sign() > 0 ? '+' : '-', ax);
+    put(6, 158, b, g_pipe.yaw.stationary() ? GREEN : GREY);
+  }
+  snprintf(b, sizeof b, "segs %u   %u Hz   lost %u", unsigned(g_pipe.segment_count()),
+           unsigned(imu::rate_hz()), unsigned(imu::dropped()));
+  put(6, 176, b, GREY);
+  if (g_pipe.laps.lap_count() > 0 && g_pipe.laps.has_last()) {
+    snprintf(b, sizeof b, "lap %d  err %.1f~  kinks %d", g_pipe.laps.last().index,
+             g_pipe.laps.last().heading_error_deg, g_pipe.laps.last().kinks);
+    put(6, 190, b, GREY);
+  }
+}
+
+// ---- Segments ----
+
+void draw_segs() {
+  char b[48];
+  snprintf(b, sizeof b, "SEGMENTS  (%u)", unsigned(g_pipe.segment_count()));
+  header(b);
+  normal();
+  const auto& v = g_pipe.segments();
+  if (v.empty()) put(W / 2, 90, "no segments yet", GREY, 1);
+  int y = 24;
+  for (auto it = v.rbegin(); it != v.rend() && y + 18 <= NAV_Y; ++it, y += 18) {
+    const Segment& s = *it;
+    const bool st = s.type == SegType::STRAIGHT;
+    const uint16_t c = st ? GREY : (s.type == SegType::CURVE_L ? CYAN : ORANGE);
+    put(6, y, st ? "S" : (s.type == SegType::CURVE_L ? "L" : "R"), c);
+    if (st) {
+      snprintf(b, sizeof b, "%.1fs", s.duration_s);
+      put(30, y, b, c);
+      continue;
+    }
+    snprintf(b, sizeof b, "%.1f~", std::fabs(s.angle_rounded));
+    put(30, y, b, WHITE);
+    char tag[8];
+    put(96, y, radius_tag(s.radius, s.radius_certain, tag, sizeof tag), s.radius_certain ? YELLOW : GREY);
+    snprintf(b, sizeof b, "%.1fs", s.duration_s);
+    put(140, y, b, c);
+    snprintf(b, sizeof b, "%.0f~/s", s.mean_rate);
+    put(192, y, b, GREY);
+    if (s.kink) {
+      cv.fillRoundRect(264, y, 52, 16, 3, YELLOW);
+      put(290, y, "KINK", BLACK, 1);
+    }
+  }
+}
+
+// ---- Lap ----
+
+constexpr R LAP_MARK{4, 170, 112, 32}, LAP_MODE{196, 0, 124, 22}, EXP_MINUS{176, 170, 34, 32},
+    EXP_PLUS{282, 170, 34, 32};
+
+// Last `max` characters of a sequence, so the newest pieces stay visible.
+void put_seq(int y, const std::string& s, uint16_t col) {
+  constexpr size_t kLine = 36;
+  std::string t = s.size() > 2 * kLine ? ".." + s.substr(s.size() - (2 * kLine - 2)) : s;
+  // wrap at a space near kLine
+  size_t cut = t.size();
+  if (t.size() > kLine) {
+    cut = t.rfind(' ', kLine);
+    if (cut == std::string::npos) cut = kLine;
+  }
+  put(6, y, t.substr(0, cut).c_str(), col);
+  if (cut < t.size()) put(6, y + 16, t.substr(cut + (t[cut] == ' ')).c_str(), col);
+}
+
+void draw_lap() {
+  const LapStats& L = g_pipe.laps;
+  cv.fillRect(0, 0, W, 22, DARK);
+  normal();
+  char b[64];
+  snprintf(b, sizeof b, "LAP %d", L.lap_count() + 1);
+  put(6, 3, b, WHITE);
+  if (g_replay.loaded) {
+    cv.fillRect(60, 0, 130, 22, RED);
+    put(125, 3, g_replay.active ? "REPLAY" : "REPLAY END", WHITE, 1);
+  }
+  button(LAP_MODE, L.mode() == LapStats::Mode::MANUAL ? "MODE: manual" : "MODE: auto 360~", MID);
+
+  put(6, 26, L.mode() == LapStats::Mode::MANUAL ? "now (tap LAP MARK at reference):"
+                                                  : "now (new lap each 360~ of heading):", GREY);
+  put_seq(42, L.current_sequence().empty() ? "-" : L.current_sequence(), WHITE);
+
+  if (L.has_last()) {
+    const LapResult& r = L.last();
+    snprintf(b, sizeof b, "last #%d  err %.1f~  kinks %d/%d  %.0fs", r.index, r.heading_error_deg,
+             r.kinks, L.expected_kinks(), r.duration_s);
+    put(6, 78, b, r.heading_error_deg < 10 && r.kinks >= L.expected_kinks() ? GREEN : ORANGE);
+    put_seq(94, r.sequence, GREY);
+  } else {
+    put(6, 78, "no lap closed yet", GREY);
+  }
+
+  big();
+  const float kr = L.kink_rate_pct();
+  if (kr >= 0) snprintf(b, sizeof b, "Kinks %.0f%%", kr);
+  else snprintf(b, sizeof b, "Kinks: set expected");
+  put(6, 118, b, kr >= 95 ? GREEN : (kr < 0 ? GREY : ORANGE));
+  if (kr >= 0) {
+    normal();
+    snprintf(b, sizeof b, "%d of %d", L.total_kinks_detected(), L.total_kinks_expected());
+    put(170, 124, b, GREY);
+    big();
+  }
+  snprintf(b, sizeof b, "Hdg err %.1f~/lap", L.mean_heading_error_deg());
+  put(6, 142, b, L.lap_count() == 0 ? GREY : (L.mean_heading_error_deg() < 10 ? GREEN : ORANGE));
+  // The go / no-go verdict from the plan: kink >95 %, heading error <10 deg per lap.
+  const bool have = L.lap_count() > 0 && kr >= 0;
+  const bool go = have && kr > 95.0f && L.mean_heading_error_deg() < 10.0f;
+  const R v{262, 116, 54, 48};
+  cv.fillRoundRect(v.x, v.y, v.w, v.h, 6, !have ? DARK : (go ? GREEN : RED));
+  normal();
+  put(v.x + v.w / 2, v.y + 16, !have ? "--" : (go ? "GO" : "NO GO"), WHITE, 1);
+
+  button(LAP_MARK, "LAP MARK", L.mode() == LapStats::Mode::MANUAL ? BLUE : MID);
+  put(122, 170 + 8, "expect", GREY);
+  put(122, 170 + 8 + 14, "kinks", GREY);
+  button(EXP_MINUS, "-", MID);
+  button(EXP_PLUS, "+", MID);
+  big();
+  snprintf(b, sizeof b, "%d", L.expected_kinks());
+  put(246, 170 + 3, b, WHITE, 1);
+  normal();
+}
+
+// ---- Rec / Replay ----
+
+constexpr R REC_BTN{4, 20, 140, 34}, FILE_PREV{4, 58, 34, 28}, FILE_NEXT{282, 58, 34, 28},
+    SPD1{4, 90, 44, 28}, SPD4{52, 90, 44, 28}, SPD16{100, 90, 44, 28}, PLAY{150, 90, 84, 28},
+    RESET{240, 90, 76, 28};
+constexpr int PARAM_Y[3] = {122, 146, 170};
+constexpr R PMINUS[3] = {{236, 122, 38, 22}, {236, 146, 38, 22}, {236, 170, 38, 22}};
+constexpr R PPLUS[3] = {{278, 122, 38, 22}, {278, 146, 38, 22}, {278, 170, 38, 22}};
+
+void clamp_sel() {
+  const int n = sdlog::file_count();
+  if (n == 0) sel_file = -1;
+  else if (sel_file < 0 || sel_file >= n) sel_file = n - 1;
+}
+
+void enter_rec() {
+  if (!sdlog::recording()) sdlog::refresh_list();
+  clamp_sel();
+}
+
+void draw_rec() {
+  char b[64], t[16];
+  normal();
+  cv.fillRect(0, 0, W, 18, DARK);
+  if (!sdlog::present()) {
+    put(6, 1, "SD: NO CARD (insert, re-open REC)", RED);
+  } else {
+    fmt_bytes(t, sizeof t, sdlog::free_bytes());
+    snprintf(b, sizeof b, "SD: ok   free %s", t);
+    put(6, 1, b, GREEN);
+  }
+
+  const bool rec = sdlog::recording();
+  button(REC_BTN, rec ? "STOP REC" : "REC", rec ? RED : DKRED, !g_replay.loaded && sdlog::present());
+  if (rec) {
+    fmt_bytes(t, sizeof t, sdlog::rec_bytes());
+    put(152, 20, sdlog::rec_name(), WHITE);
+    const uint32_t s = sdlog::rec_seconds();
+    snprintf(b, sizeof b, "%02u:%02u  %s", unsigned(s / 60), unsigned(s % 60), t);
+    put(152, 37, b, RED);
+    if (sdlog::rec_dropped()) {
+      snprintf(b, sizeof b, "dropped %u!", unsigned(sdlog::rec_dropped()));
+      put(W - 4, 37, b, ORANGE, 2);
+    }
+  } else if (sdlog::rec_error()) {
+    put(152, 28, "SD write/open failed", ORANGE);
+  } else {
+    put(152, 28, g_replay.loaded ? "(stop replay to record)" : "idle", GREY);
+  }
+
+  // file picker
+  button(FILE_PREV, "<", MID, sel_file > 0);
+  button(FILE_NEXT, ">", MID, sel_file >= 0 && sel_file < sdlog::file_count() - 1);
+  if (sel_file >= 0) {
+    fmt_bytes(t, sizeof t, sdlog::file_size(sel_file));
+    snprintf(b, sizeof b, "%s  %s", sdlog::file_name(sel_file), t);
+    put(160, 60, b, WHITE, 1);
+    snprintf(b, sizeof b, "%d / %d", sel_file + 1, sdlog::file_count());
+    put(160, 73, b, GREY, 1);
+  } else {
+    put(160, 66, "no recordings", GREY, 1);
+  }
+
+  button(SPD1, "1x", g_replay.speed == 1 ? BLUE : MID);
+  button(SPD4, "4x", g_replay.speed == 4 ? BLUE : MID);
+  button(SPD16, "16x", g_replay.speed == 16 ? BLUE : MID);
+  button(PLAY, g_replay.loaded ? "STOP" : "PLAY", g_replay.loaded ? RED : GREEN,
+         g_replay.loaded || (sel_file >= 0 && !rec));
+  button(RESET, "RESET", MID);
+
+  // thresholds (saved to NVS on every tap)
+  const char* lab[3] = {"curve enter", "curve exit", "min duration"};
+  float val[3] = {g_settings.enter_dps, g_settings.exit_dps, g_settings.min_dur_s};
+  for (int i = 0; i < 3; i++) {
+    put(6, PARAM_Y[i] + 4, lab[i], GREY);
+    if (i < 2) snprintf(b, sizeof b, "%.1f~/s", val[i]);
+    else snprintf(b, sizeof b, "%.2f s", val[i]);
+    put(150, PARAM_Y[i] + 4, b, WHITE);
+    button(PMINUS[i], "-", MID);
+    button(PPLUS[i], "+", MID);
+  }
+  small();
+  put(6, 196, "replay re-runs with the new values: press PLAY again", GREY);
+  normal();
+}
+
+// ---- touch ----
+
+void adjust(int i, int dir) {
+  Settings& s = g_settings;
+  if (i == 0) s.enter_dps = std::fmin(60.0f, std::fmax(s.exit_dps + 1.0f, s.enter_dps + dir * 1.0f));
+  if (i == 1) s.exit_dps = std::fmin(s.enter_dps - 1.0f, std::fmax(2.0f, s.exit_dps + dir * 0.5f));
+  if (i == 2) s.min_dur_s = std::fmin(1.0f, std::fmax(0.05f, s.min_dur_s + dir * 0.05f));
+  app_settings_changed();
+}
+
+void touch(int x, int y) {
+  if (y >= NAV_Y) {
+    const int i = x / (W / 4);
+    if (i >= 0 && i < 4 && scr != Screen(i)) {
+      scr = Screen(i);
+      if (scr == S_REC) enter_rec();
+    }
+    return;
+  }
+  switch (scr) {
+    case S_LAP:
+      if (LAP_MARK.in(x, y)) g_pipe.lap_mark();
+      else if (LAP_MODE.in(x, y)) {
+        g_settings.auto_lap = !g_settings.auto_lap;
+        app_settings_changed();
+      } else if (EXP_MINUS.in(x, y) && g_settings.expected_kinks > 0) {
+        --g_settings.expected_kinks;
+        app_settings_changed();
+      } else if (EXP_PLUS.in(x, y) && g_settings.expected_kinks < 20) {
+        ++g_settings.expected_kinks;
+        app_settings_changed();
+      }
+      break;
+    case S_REC:
+      if (REC_BTN.in(x, y)) {
+        if (sdlog::recording()) {
+          sdlog::stop_recording();
+        } else if (!g_replay.loaded && sdlog::present()) {
+          sdlog::start_recording();
+        }
+      } else if (FILE_PREV.in(x, y) && sel_file > 0) --sel_file;
+      else if (FILE_NEXT.in(x, y) && sel_file < sdlog::file_count() - 1) ++sel_file;
+      else if (SPD1.in(x, y)) g_replay.speed = 1;
+      else if (SPD4.in(x, y)) g_replay.speed = 4;
+      else if (SPD16.in(x, y)) g_replay.speed = 16;
+      else if (PLAY.in(x, y)) {
+        if (g_replay.loaded) app_replay_stop();
+        else if (sel_file >= 0 && !sdlog::recording()) app_replay_start(sdlog::file_name(sel_file));
+      } else if (RESET.in(x, y)) app_reset_tracking();
+      else
+        for (int i = 0; i < 3; i++) {
+          if (PMINUS[i].in(x, y)) adjust(i, -1);
+          if (PPLUS[i].in(x, y)) adjust(i, +1);
+        }
+      break;
+    default:
+      break;
+  }
+}
+
+void draw_nav() {
+  for (int i = 0; i < 4; i++) {
+    const R r{i * (W / 4), NAV_Y, W / 4, NAV_H};
+    cv.fillRect(r.x, r.y, r.w, r.h, scr == i ? BLUE : DARK);
+    cv.drawRect(r.x, r.y, r.w, r.h, BLACK);
+    normal();
+    uint16_t c = WHITE;
+    // a red dot on REC while recording is visible from every screen
+    put(r.x + r.w / 2, r.y + (r.h - 16) / 2, kNavLabel[i], c, 1);
+    if (i == S_REC && sdlog::recording()) cv.fillCircle(r.x + r.w - 10, r.y + 10, 5, RED);
+    // Wi-Fi/OTA on LIVE: green = OTA ready, yellow = connecting, none = no secrets.h
+    if (i == S_LIVE && net::state() != net::State::kOff)
+      cv.fillCircle(r.x + 10, r.y + 10, 4, net::state() == net::State::kReady ? GREEN : YELLOW);
+  }
+}
+
+}  // namespace
+
+void begin() {
+  M5.Display.setBrightness(180);
+  cv.setPsram(true);
+  cv.setColorDepth(16);
+  g_ok = cv.createSprite(W, H) != nullptr;
+  if (!g_ok) {  // no PSRAM sprite: fall back to a half-height-free direct draw is not worth it
+    M5.Display.fillScreen(RED);
+    M5.Display.setTextColor(WHITE);
+    M5.Display.drawString("sprite alloc failed", 10, 10);
+  }
+}
+
+void show_error(const char* msg) {
+  M5.Display.fillScreen(BLACK);
+  M5.Display.setTextColor(RED);
+  M5.Display.setFont(&fonts::Font4);
+  M5.Display.drawString(msg, 10, 100);
+}
+
+void update() {
+  if (!g_ok) return;
+  const auto t = M5.Touch.getDetail();
+  if (t.wasPressed()) touch(t.x, t.y);
+
+  const uint32_t now = millis();
+  if (now - last_draw < kFrameMs) return;
+  last_draw = now;
+
+  cv.fillScreen(BLACK);
+  normal();
+  cv.setTextWrap(false);
+  switch (scr) {
+    case S_LIVE: draw_live(); break;
+    case S_SEGS: draw_segs(); break;
+    case S_LAP: draw_lap(); break;
+    case S_REC: draw_rec(); break;
+  }
+  draw_nav();
+  // the LCD shares its SPI pins with the SD card
+  sdlog::bus_lock();
+  cv.pushSprite(0, 0);
+  M5.Display.waitDMA();
+  sdlog::bus_unlock();
+}
+
+}  // namespace ui
