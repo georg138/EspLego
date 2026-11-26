@@ -29,17 +29,27 @@ export REQUESTS_CA_BUNDLE=$SSL_CERT_FILE
 
 Copy `include/secrets.h.example` to `include/secrets.h` (gitignored) and fill in
 the Wi-Fi credentials, a hostname per train (`esplego-tracker-1`, ...) and an
-OTA password. Flash that once over USB; after that:
+OTA password (`ota_auth.py` passes it to the upload). Flash that once over USB;
+after that:
 
 ```sh
-OTA_PASSWORD=... ../.venv/bin/pio run -e cores3-ota -t upload                 # esplego-tracker-1.local
-OTA_PASSWORD=... ../.venv/bin/pio run -e cores3-ota -t upload --upload-port esplego-tracker-2.local
+../.venv/bin/pio run -e cores3-ota -t upload                 # esplego-tracker-1.local
+../.venv/bin/pio run -e cores3-ota -t upload --upload-port esplego-tracker-2.local
 ```
 
 A dot on the LIVE button shows the state: yellow = connecting, green = OTA
 ready (the IP is printed on the serial console). During an upload the screen
 shows the progress, a running SD recording is stopped and IMU sampling pauses.
 Without `secrets.h` the firmware builds with Wi-Fi off (USB flashing only).
+
+If the upload ends with "No response from device", the macOS firewall is
+blocking the device's connection back to the Mac: allow the venv's Python
+(System Settings > Network > Firewall > Options, or `socketfilterfw --add`).
+If `.local` does not resolve, pass the IP with `--upload-port`.
+
+The header shows the battery (AXP2101 gauge: %, `+` while charging; the REC
+screen adds the voltage). At 15 % and below it turns red and the whole screen
+gets a blinking red frame.
 
 ## What is where
 

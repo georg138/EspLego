@@ -9,6 +9,7 @@
 #include "app.h"
 #include "imu_task.h"
 #include "net.h"
+#include "power.h"
 #include "sdlog.h"
 
 using namespace tracking;
@@ -116,11 +117,29 @@ void replay_banner() {
   put(W - 6, 3, s, WHITE, 2);
 }
 
+// Battery at the right end of the header (the replay banner takes its place).
+void battery_badge() {
+  if (!power::known()) return;
+  const bool lo = power::low();
+  const uint16_t col = power::charging() ? CYAN : (lo ? RED : (power::level() <= 30 ? YELLOW : GREEN));
+  // icon: 22x11 body + tip, fill proportional to level
+  const int bx = W - 30, by = 6;
+  cv.drawRect(bx, by, 22, 11, col);
+  cv.fillRect(bx + 22, by + 3, 2, 5, col);
+  cv.fillRect(bx + 2, by + 2, 18 * power::level() / 100, 7, col);
+  normal();
+  char b[12];
+  snprintf(b, sizeof b, "%s%d%%", power::charging() ? "+" : "", power::level());
+  // blink when low so it is noticed from across the layout
+  if (!lo || (millis() / 500) % 2) put(bx - 4, 3, b, col, 2);
+}
+
 void header(const char* title) {
   cv.fillRect(0, 0, W, 22, DARK);
   normal();
   put(6, 3, title, WHITE);
-  replay_banner();
+  if (g_replay.loaded) replay_banner();
+  else battery_badge();
 }
 
 const char* radius_tag(Radius r, bool certain, char* buf, size_t n) {
@@ -150,7 +169,7 @@ void draw_live() {
     put(44, 3, b, YELLOW);
   }
   if (g_replay.loaded) replay_banner();
-  else put(W - 6, 3, "LIVE", GREEN, 2);
+  else battery_badge();
 
   // --- yaw-rate graph, 10 s ---
   const int gx = 0, gy = 24, gw = 220, gh = 110, cy = gy + gh / 2;
@@ -378,6 +397,11 @@ void draw_rec() {
     snprintf(b, sizeof b, "SD: ok   free %s", t);
     put(6, 1, b, GREEN);
   }
+  if (power::known()) {  // the battery voltage is what matters before a long run
+    snprintf(b, sizeof b, "%s%d%% %.2fV", power::charging() ? "+" : "", power::level(),
+             power::millivolts() / 1000.0);
+    put(W - 6, 1, b, power::low() ? RED : GREY, 2);
+  }
 
   const bool rec = sdlog::recording();
   button(REC_BTN, rec ? "STOP REC" : "REC", rec ? RED : DKRED, !g_replay.loaded && sdlog::present());
@@ -549,6 +573,9 @@ void update() {
     case S_REC: draw_rec(); break;
   }
   draw_nav();
+  // Low battery: a blinking red frame on every screen (the badge is only on some).
+  if (power::low() && (now / 500) % 2)
+    for (int i = 0; i < 3; i++) cv.drawRect(i, i, W - 2 * i, H - 2 * i, RED);
   // the LCD shares its SPI pins with the SD card
   sdlog::bus_lock();
   cv.pushSprite(0, 0);

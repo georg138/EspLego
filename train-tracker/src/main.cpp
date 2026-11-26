@@ -3,6 +3,7 @@
 #include "app.h"
 #include "imu_task.h"
 #include "net.h"
+#include "power.h"
 #include "sdlog.h"
 #include "ui.h"
 
@@ -82,7 +83,10 @@ void setup() {
 }
 
 void loop() {
+  imu::i2c_lock();  // touch + buttons share the IMU's I2C bus
   M5.update();
+  imu::i2c_unlock();
+  power::update();
 
   tracking::Sample s;
   while (imu::pop(s)) {

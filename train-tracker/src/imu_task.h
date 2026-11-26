@@ -12,6 +12,11 @@ bool begin();                       // false if no IMU was found
 bool pop(tracking::Sample& s);
 size_t dropped();                   // samples lost to a full ring
 uint32_t rate_hz();                 // measured sample rate, for the status line
+// The CoreS3's internal I2C bus (BMI270, touch, AXP2101 power chip) has no
+// locking of its own: every user outside the IMU task (M5.update(), battery
+// reads) must hold this lock, or a transaction can be cut by the IMU task.
+void i2c_lock();
+void i2c_unlock();
 void set_paused(bool paused);       // stop sampling while an OTA upload runs
 
 }  // namespace imu
