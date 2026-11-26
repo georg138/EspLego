@@ -18,6 +18,7 @@ constexpr uint32_t kPollMs = 2;
 tracking::SpscRing<tracking::Sample> g_ring;
 volatile uint32_t g_rate = 0;
 volatile bool g_paused = false;
+SemaphoreHandle_t g_i2c = xSemaphoreCreateMutex();
 
 void task(void*) {
   TickType_t wake = xTaskGetTickCount();
@@ -30,7 +31,9 @@ void task(void*) {
       t_rate = esp_timer_get_time();
       continue;
     }
+    xSemaphoreTake(g_i2c, portMAX_DELAY);
     const auto mask = M5.Imu.update();
+    xSemaphoreGive(g_i2c);
     if (!(mask & m5::IMU_Class::sensor_mask_gyro)) continue;
     const int64_t t = esp_timer_get_time();
     const auto& d = M5.Imu.getImuData();
@@ -74,5 +77,7 @@ bool pop(tracking::Sample& s) { return g_ring.pop(s); }
 size_t dropped() { return g_ring.dropped(); }
 uint32_t rate_hz() { return g_rate; }
 void set_paused(bool paused) { g_paused = paused; }
+void i2c_lock() { xSemaphoreTake(g_i2c, portMAX_DELAY); }
+void i2c_unlock() { xSemaphoreGive(g_i2c); }
 
 }  // namespace imu
