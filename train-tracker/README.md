@@ -83,6 +83,15 @@ Four buttons along the bottom edge.
   boot). While a replay is loaded, LIVE/SEGS/LAP show the replayed run under a
   red **REPLAY** banner and live samples are ignored; press STOP to go back to live.
 
+R40 vs R56: each curve's radius is also measured directly from the
+centripetal acceleration (`lib/tracking/radius_est`: R = sideways accel /
+turn rate squared, minus the straight before it to cancel floor tilt), then
+averaged with recent curves of similar turn rate. SEGS shows that mean in cm
+(white; grey = too slow to trust, then the turn-rate comparison decides). It
+works without a second radius on the layout, but needs speed: in the simulator
+(0.03 g vibration) it is reliable from about 0.3 m/s, marginal at 0.2 m/s and
+off below 20 deg/s turn rate. Split at 38 cm (R40 = 32 cm, R56 = 44.8 cm).
+
 Sequence notation: `S` straight, `L4` = left curve of 4 pieces (4 x 22.5 deg),
 `R1k` = right curve of 1 piece flagged as a possible switch kink, `w` suffix =
 wide (R56), e.g. `S L8 S R1k L7w`.

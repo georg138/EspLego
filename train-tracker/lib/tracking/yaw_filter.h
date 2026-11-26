@@ -33,11 +33,16 @@ class YawFilter {
   // Smoothed, bias-corrected, 0 while standing still.
   float yaw_rate_dps() const { return rate_smooth_; }
   float heading_deg() const { return heading_; }  // accumulated, unwrapped
+  // Unsmoothed (same time base as the accelerometer), 0 while standing still.
+  float yaw_rate_raw_dps() const { return rate_raw_; }
   bool stationary() const { return stationary_; }
   bool calibrated() const { return calibrated_; }
   float bias_dps() const { return bias_[axis_] ; }
   int axis() const { return axis_; }          // 0..2 = x,y,z
   int axis_sign() const { return sign_; }     // +1 / -1
+  // Unit gravity ("up") vector in the device frame from the last
+  // stationary block; null until the first calibration.
+  const float* up() const { return calibrated_ ? up_ : nullptr; }
   // Progress through the current stationary-detection window, 0..1.
   float calib_progress() const { return progress_; }
 
@@ -49,8 +54,9 @@ class YawFilter {
   int axis_ = 2;
   int sign_ = 1;
   float bias_[3] = {0, 0, 0};
+  float up_[3] = {0, 0, 1};
   bool calibrated_ = false, stationary_ = false;
-  float heading_ = 0, rate_smooth_ = 0, progress_ = 0;
+  float heading_ = 0, rate_smooth_ = 0, rate_raw_ = 0, progress_ = 0;
   int64_t last_t_ = 0;
   bool have_last_ = false;
 

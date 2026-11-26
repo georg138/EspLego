@@ -19,6 +19,15 @@ struct Segment {
   bool kink = false;         // one-piece curve: possibly a switch branch
   Radius radius = Radius::R40;
   bool radius_certain = false;  // false = only one rate cluster seen, R40 assumed
+  // From the centripetal acceleration (RadiusEstimator, set by Pipeline);
+  // when valid it decides `radius` instead of the turn-rate clusters.
+  float radius_cm = 0;        // this curve alone
+  bool radius_cm_valid = false;
+  float radius_weight = 0;    // signal strength of this curve's estimate
+  // Weighted mean over recent valid curves with a similar turn rate (same
+  // radius at the same speed); this is what decides `radius`.
+  float radius_cm_mean = 0;
+  int radius_cm_n = 0;
   int64_t t_start_us = 0;
 };
 

@@ -3,6 +3,7 @@
 #include <deque>
 
 #include "lap_stats.h"
+#include "radius_est.h"
 #include "segmenter.h"
 #include "yaw_filter.h"
 
@@ -18,10 +19,14 @@ class Pipeline {
 
   void reset();  // clears all results, keeps parameters, expected kinks, lap mode
   void feed(const Sample& s);
+  // Radius of the curve in progress: the accel estimate when valid, else the
+  // segmenter's turn-rate clusters.
+  Radius live_radius(bool* certain) const;
   void lap_mark() { laps.mark(yaw.heading_deg(), last_t_us_); }
 
   YawFilter yaw;
   Segmenter seg;
+  RadiusEstimator radius;
   LapStats laps;
 
   const std::deque<Segment>& segments() const { return segments_; }
@@ -37,6 +42,7 @@ class Pipeline {
   }
 
  private:
+  void pool_radius(Segment& s) const;
   std::deque<Segment> segments_;
   uint32_t seg_total_ = 0, n_ = 0;
   int64_t last_t_us_ = 0;

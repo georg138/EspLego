@@ -163,8 +163,10 @@ void draw_live() {
     put(44, 3, "straight", WHITE);
   } else {
     bool cert;
-    const Radius r = g_pipe.seg.live_radius(&cert);
-    snprintf(b, sizeof b, "%s  %.0f~  %.1fs", radius_tag(r, cert, tag, sizeof tag),
+    const Radius r = g_pipe.live_radius(&cert);
+    char cm[12] = "";
+    if (g_pipe.radius.live_valid()) snprintf(cm, sizeof cm, " %.0fcm", g_pipe.radius.live_cm());
+    snprintf(b, sizeof b, "%s%s  %.0f~  %.1fs", radius_tag(r, cert, tag, sizeof tag), cm,
              std::fabs(g_pipe.seg.live_angle_deg()), g_pipe.seg.live_duration_s());
     put(44, 3, b, YELLOW);
   }
@@ -280,10 +282,14 @@ void draw_segs() {
     snprintf(b, sizeof b, "%.1fs", s.duration_s);
     put(140, y, b, c);
     snprintf(b, sizeof b, "%.0f~/s", s.mean_rate);
-    put(192, y, b, GREY);
+    put(178, y, b, GREY);
+    // accel radius, pooled over similar curves (what decided the tag);
+    // grey = this curve was too slow to trust, its own raw value
+    snprintf(b, sizeof b, "%.0fcm", s.radius_cm_valid ? s.radius_cm_mean : s.radius_cm);
+    put(258, y, b, s.radius_cm_valid ? WHITE : MID, 2);
     if (s.kink) {
-      cv.fillRoundRect(264, y, 52, 16, 3, YELLOW);
-      put(290, y, "KINK", BLACK, 1);
+      cv.fillRoundRect(266, y, 50, 16, 3, YELLOW);
+      put(291, y, "KINK", BLACK, 1);
     }
   }
 }
