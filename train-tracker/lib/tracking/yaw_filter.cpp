@@ -1,6 +1,7 @@
 #include "yaw_filter.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace tracking {
 
@@ -43,6 +44,9 @@ void YawFilter::finish_block() {
     if (std::fabs(sa_[i]) > std::fabs(sa_[best])) best = i;
   axis_ = best;
   sign_ = sa_[best] >= 0 ? 1 : -1;
+  const double am = std::sqrt(sa_[0] * sa_[0] + sa_[1] * sa_[1] + sa_[2] * sa_[2]);
+  if (am > 0)
+    for (int i = 0; i < 3; i++) up_[i] = static_cast<float>(sa_[i] / am);
   calibrated_ = true;
 }
 
@@ -89,6 +93,7 @@ void YawFilter::update(const Sample& s) {
   // Until the first calibration the bias is unknown, so nothing is integrated.
   const bool hold = stationary_ || !calibrated_ || std::fabs(raw) < p_.deadband_dps;
   const float rate = hold ? 0.0f : raw;
+  rate_raw_ = rate;
   heading_ += rate * dt;
   const float alpha = dt / (p_.lp_tau_s + dt);
   rate_smooth_ += alpha * (rate - rate_smooth_);

@@ -166,6 +166,83 @@ void test_single_radius_is_uncertain() {
     }
 }
 
+// ---------------- radius_est ----------------
+
+// One oval of one radius at a speed: the accel estimate must find the radius
+// without any second cluster to compare with.
+// accel = false: the sim leaves the centripetal accel out (turn rate unchanged).
+static std::vector<Segment> radius_run(float radius_m, float speed, float tilt_g = 0,
+                                       bool accel = true) {
+  Pipeline p;
+  Sim s;
+  s.speed_mps = accel ? speed : 0.0f;
+  s.tilt_g = tilt_g;
+  const float rate = speed / radius_m * 180.0f / 3.14159265f;
+  run_track(p, s, {{2, 0}, curve(8, rate), {2, 0}, curve(8, rate), {2, 0}});
+  std::vector<Segment> out;
+  for (const auto& g : p.segments())
+    if (g.type != SegType::STRAIGHT) out.push_back(g);
+  return out;
+}
+
+// 0.4 m/s with the sim's 0.03 g vibration: comfortably above the noise floor
+// (slower trains are noisier; see the README).
+void test_accel_radius_r40_only() {
+  const auto v = radius_run(0.32f, 0.4f);
+  TEST_ASSERT_EQUAL_INT(2, int(v.size()));
+  for (const auto& g : v) {
+    TEST_ASSERT_TRUE(g.radius_cm_valid);
+    TEST_ASSERT_FLOAT_WITHIN(5.0f, 32.0f, g.radius_cm_mean);
+    TEST_ASSERT_TRUE(g.radius_certain);
+    TEST_ASSERT_EQUAL(Radius::R40, g.radius);
+  }
+  TEST_ASSERT_EQUAL_INT(2, v.back().radius_cm_n);  // pooled with the first curve
+}
+
+void test_accel_radius_r56_only() {
+  const auto v = radius_run(0.448f, 0.4f);
+  TEST_ASSERT_EQUAL_INT(2, int(v.size()));
+  for (const auto& g : v) {
+    TEST_ASSERT_TRUE(g.radius_cm_valid);
+    TEST_ASSERT_FLOAT_WITHIN(6.0f, 44.8f, g.radius_cm_mean);
+    TEST_ASSERT_EQUAL(Radius::R56, g.radius);
+  }
+}
+
+void test_accel_radius_cancels_floor_tilt() {
+  // 0.5 deg of tilt = 0.009 g, about half the R56 signal at 0.4 m/s
+  const auto v = radius_run(0.448f, 0.4f, 0.009f);
+  for (const auto& g : v) {
+    TEST_ASSERT_TRUE(g.radius_cm_valid);
+    TEST_ASSERT_FLOAT_WITHIN(6.0f, 44.8f, g.radius_cm_mean);
+  }
+}
+
+void test_accel_radius_mixed_pools_separately() {
+  // R40 and R56 alternating at one speed: each pools only with its own kind
+  Pipeline p;
+  Sim s;
+  s.speed_mps = 0.4f;
+  const float r40 = 0.4f / 0.32f * 57.29578f, r56 = 0.4f / 0.448f * 57.29578f;
+  run_track(p, s, {{2, 0}, curve(4, r40), {2, 0}, curve(4, r56), {2, 0}, curve(4, r40),
+                   {2, 0}, curve(4, r56), {2, 0}});
+  int n = 0;
+  for (const auto& g : p.segments()) {
+    if (g.type == SegType::STRAIGHT) continue;
+    ++n;
+    TEST_ASSERT_TRUE(g.radius_cm_valid);
+    TEST_ASSERT_EQUAL(g.mean_rate > 60.0f ? Radius::R40 : Radius::R56, g.radius);
+  }
+  TEST_ASSERT_EQUAL_INT(4, n);
+}
+
+void test_accel_radius_invalid_without_signal() {
+  // no centripetal accel at all: falls back to the turn-rate clusters
+  const auto v = radius_run(0.32f, 0.25f, 0, false);
+  TEST_ASSERT_EQUAL_INT(2, int(v.size()));
+  for (const auto& g : v) TEST_ASSERT_FALSE(g.radius_cm_valid);
+}
+
 // ---------------- lap_stats ----------------
 
 // lap = straight, 7 pieces, straight, 1-piece kink, straight, 8 pieces = 360 deg
@@ -261,5 +338,10 @@ int main() {
   RUN_TEST(test_auto_lap_closes_on_360);
   RUN_TEST(test_lap_totals_do_not_count_extra_kinks);
   RUN_TEST(test_ring);
+  RUN_TEST(test_accel_radius_r40_only);
+  RUN_TEST(test_accel_radius_r56_only);
+  RUN_TEST(test_accel_radius_cancels_floor_tilt);
+  RUN_TEST(test_accel_radius_mixed_pools_separately);
+  RUN_TEST(test_accel_radius_invalid_without_signal);
   return UNITY_END();
 }

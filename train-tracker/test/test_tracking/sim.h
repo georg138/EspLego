@@ -23,6 +23,12 @@ struct Sim {
   float rate_hz = 200.0f;
   float jitter = 0.0f;       // fraction of the period
   int64_t t_us = 0;
+  // Centripetal accel a = v * omega towards the inside of the curve, on the
+  // device axis after up_axis (0 = off). Left curve = +lat.
+  float speed_mps = 0.0f;
+  // Constant horizontal gravity leak from an unlevel floor, on the third axis
+  // (g), only once moving (parked calibration happens on level ground).
+  float tilt_g = 0.0f;
   uint32_t rng = 12345;
 
   float uni() {  // [-1,1)
@@ -38,6 +44,11 @@ struct Sim {
     g[up_axis] += up_sign * rate + bias_dps;
     float a[3] = {0, 0, 0};
     a[up_axis] = up_sign * 1.0f;
+    if (moving) {
+      const float omega = rate * 3.14159265f / 180.0f;
+      a[(up_axis + 1) % 3] += speed_mps * omega / 9.80665f;
+      a[(up_axis + 2) % 3] += tilt_g;
+    }
     const float n = accel_noise + (moving ? vib_g : 0.0f);
     for (int i = 0; i < 3; i++) a[i] += n * gauss();
     s.gx = g[0]; s.gy = g[1]; s.gz = g[2];
