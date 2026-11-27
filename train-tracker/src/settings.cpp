@@ -12,6 +12,10 @@ void Settings::load() {
   auto_lap = p.getBool("autolap", auto_lap);
   sleep_min = p.getInt("sleepmin", sleep_min);
   off_min = p.getInt("offmin", off_min);
+  servo_min_us = p.getInt("svmin", servo_min_us);
+  servo_max_us = p.getInt("svmax", servo_max_us);
+  servo_a_deg = p.getInt("sva", servo_a_deg);
+  servo_b_deg = p.getInt("svb", servo_b_deg);
   p.end();
 }
 
@@ -25,6 +29,10 @@ void Settings::save() const {
   p.putBool("autolap", auto_lap);
   p.putInt("sleepmin", sleep_min);
   p.putInt("offmin", off_min);
+  p.putInt("svmin", servo_min_us);
+  p.putInt("svmax", servo_max_us);
+  p.putInt("sva", servo_a_deg);
+  p.putInt("svb", servo_b_deg);
   p.end();
 }
 

@@ -4,7 +4,9 @@
 #include "imu_task.h"
 #include "net.h"
 #include "power.h"
+#include "rfid.h"
 #include "sdlog.h"
+#include "servo.h"
 #include "standby.h"
 #include "ui.h"
 
@@ -82,6 +84,15 @@ void setup() {
   sdlog::begin();
   if (!imu::begin()) ui::show_error("IMU not found");
   net::begin();
+  // 5 V on the Grove ports (RFID2, servo) on battery; AW9523/AXP2101 are on
+  // the internal I2C bus the IMU task is already using.
+  imu::i2c_lock();
+  M5.Power.setExtOutput(true);
+  const bool ext5v = M5.Power.getExtOutput();
+  imu::i2c_unlock();
+  Serial.printf("ext 5V out: %s\n", ext5v ? "on" : "OFF (canceled)");
+  rfid::begin();
+  servo::begin();
 }
 
 void loop() {
@@ -89,6 +100,7 @@ void loop() {
   M5.update();
   imu::i2c_unlock();
   power::update();
+  servo::loop();
   standby::loop();
 
   tracking::Sample s;
