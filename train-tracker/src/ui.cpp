@@ -2,6 +2,7 @@
 
 #include <M5Unified.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -10,7 +11,9 @@
 #include "imu_task.h"
 #include "net.h"
 #include "power.h"
+#include "rfid.h"
 #include "sdlog.h"
+#include "servo.h"
 #include "standby.h"
 
 using namespace tracking;
@@ -36,8 +39,9 @@ struct R {
   bool in(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_REC };
-const char* const kNavLabel[4] = {"LIVE", "SEGS", "LAP", "REC"};
+enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_REC, S_TEST };
+constexpr int kScreens = 5;
+const char* const kNavLabel[kScreens] = {"LIVE", "SEGS", "LAP", "REC", "TEST"};
 
 M5Canvas cv(&M5.Display);
 bool g_ok = false;
@@ -474,10 +478,111 @@ void adjust(int i, int dir) {
   app_settings_changed();
 }
 
+// ---- Test (RFID2 + servo) ----
+
+constexpr R SV_A{4, 134, 74, 32}, SV_B{82, 134, 74, 32}, SV_SWEEP{160, 134, 76, 32},
+    SV_LINK{240, 134, 76, 32}, SV_AM{4, 170, 74, 32}, SV_AP{82, 170, 74, 32},
+    SV_BM{160, 170, 76, 32}, SV_BP{240, 170, 76, 32};
+bool g_tag_toggles = false;  // a tag pass flips the servo between A and B
+uint32_t g_seen_reads = 0;
+bool g_at_a = true;
+
+void fmt_age(char* b, size_t n, uint32_t ms) {
+  const uint32_t s = (millis() - ms) / 1000;
+  if (s < 60) snprintf(b, n, "%us", unsigned(s));
+  else if (s < 3600) snprintf(b, n, "%um", unsigned(s / 60));
+  else snprintf(b, n, "%uh", unsigned(s / 3600));
+}
+
+void draw_test() {
+  header("TEST  RFID2 + servo");
+  char b[64], age[12];
+  normal();
+  // --- RFID ---
+  if (!rfid::present()) {
+    put(6, 26, "RFID2: no unit on Port A (plug in, reboot)", RED);
+  } else {
+    snprintf(b, sizeof b, "RFID2 ready   passes %u   tags %d", unsigned(rfid::reads()),
+             rfid::distinct());
+    put(6, 26, b, GREEN);
+    rfid::Read h[rfid::kHistory];
+    const int n = rfid::history(h);
+    if (n == 0) {
+      put(W / 2, 62, "hold a tag to the reader", GREY, 1);
+    } else {
+      const bool fresh = millis() - h[0].ms < 1000;
+      big();
+      put(6, 44, h[0].uid, fresh ? GREEN : WHITE);
+      normal();
+      fmt_age(age, sizeof age, h[0].ms);
+      put(W - 6, 50, age, GREY, 2);
+      for (int i = 1; i < n && i < 5; i++) {
+        fmt_age(age, sizeof age, h[i].ms);
+        snprintf(b, sizeof b, "%s %s", h[i].uid, age);
+        small();
+        put(6 + ((i - 1) % 2) * 158, 76 + ((i - 1) / 2) * 12, b, GREY);
+      }
+      normal();
+    }
+  }
+  cv.drawFastHLine(0, 104, W, MID);
+  // --- servo ---
+  // GPIOs + whether the ports' 5 V is on: the two things to check when it does not move
+  static int ext5v = -1;
+  static uint32_t ext5v_ms = 0;
+  if (ext5v < 0 || millis() - ext5v_ms > 2000) {
+    imu::i2c_lock();  // AW9523 read on the internal I2C bus
+    ext5v = M5.Power.getExtOutput() ? 1 : 0;
+    imu::i2c_unlock();
+    ext5v_ms = millis();
+  }
+  snprintf(b, sizeof b, "SERVO G%d %.0f~ %s%s", servo::pin(), servo::angle(),
+           servo::powered() ? "pulse" : "idle", servo::sweeping() ? " sweep" : "");
+  put(6, 110, b, servo::powered() ? YELLOW : GREY);
+  put(W - 6, 110, ext5v ? "5V on" : "5V OFF", ext5v ? GREEN : RED, 2);
+  snprintf(b, sizeof b, "A %d~", g_settings.servo_a_deg);
+  button(SV_A, b, MID);
+  snprintf(b, sizeof b, "B %d~", g_settings.servo_b_deg);
+  button(SV_B, b, MID);
+  button(SV_SWEEP, "SWEEP", MID);
+  button(SV_LINK, g_tag_toggles ? "TAG>SV on" : "TAG>SV off", g_tag_toggles ? BLUE : DARK);
+  button(SV_AM, "A -5", DARK);
+  button(SV_AP, "A +5", DARK);
+  button(SV_BM, "B -5", DARK);
+  button(SV_BP, "B +5", DARK);
+}
+
+void test_adjust(int& deg, int d) {
+  deg = std::max(0, std::min(180, deg + d));
+  app_settings_changed();
+  servo::set_angle(deg);  // show the new position right away
+}
+
+void test_touch(int x, int y) {
+  if (SV_A.in(x, y)) { servo::set_angle(g_settings.servo_a_deg); g_at_a = true; }
+  else if (SV_B.in(x, y)) { servo::set_angle(g_settings.servo_b_deg); g_at_a = false; }
+  else if (SV_SWEEP.in(x, y)) servo::sweep();
+  else if (SV_LINK.in(x, y)) g_tag_toggles = !g_tag_toggles;
+  else if (SV_AM.in(x, y)) test_adjust(g_settings.servo_a_deg, -5);
+  else if (SV_AP.in(x, y)) test_adjust(g_settings.servo_a_deg, +5);
+  else if (SV_BM.in(x, y)) test_adjust(g_settings.servo_b_deg, -5);
+  else if (SV_BP.in(x, y)) test_adjust(g_settings.servo_b_deg, +5);
+}
+
+// Runs every loop, on any screen: "a train passes a tag, the switch throws".
+void tag_link() {
+  const uint32_t r = rfid::reads();
+  if (r == g_seen_reads) return;
+  g_seen_reads = r;
+  if (!g_tag_toggles) return;
+  g_at_a = !g_at_a;
+  servo::set_angle(g_at_a ? g_settings.servo_a_deg : g_settings.servo_b_deg);
+}
+
 void touch(int x, int y) {
   if (y >= NAV_Y) {
-    const int i = x / (W / 4);
-    if (i >= 0 && i < 4 && scr != Screen(i)) {
+    const int i = x / (W / kScreens);
+    if (i >= 0 && i < kScreens && scr != Screen(i)) {
       scr = Screen(i);
       if (scr == S_REC) enter_rec();
     }
@@ -519,14 +624,17 @@ void touch(int x, int y) {
           if (PPLUS[i].in(x, y)) adjust(i, +1);
         }
       break;
+    case S_TEST:
+      test_touch(x, y);
+      break;
     default:
       break;
   }
 }
 
 void draw_nav() {
-  for (int i = 0; i < 4; i++) {
-    const R r{i * (W / 4), NAV_Y, W / 4, NAV_H};
+  for (int i = 0; i < kScreens; i++) {
+    const R r{i * (W / kScreens), NAV_Y, W / kScreens, NAV_H};
     cv.fillRect(r.x, r.y, r.w, r.h, scr == i ? BLUE : DARK);
     cv.drawRect(r.x, r.y, r.w, r.h, BLACK);
     normal();
@@ -563,6 +671,7 @@ void show_error(const char* msg) {
 
 void update() {
   if (!g_ok) return;
+  tag_link();
   const auto t = M5.Touch.getDetail();
   if (t.wasPressed()) touch(t.x, t.y);
 
@@ -578,6 +687,7 @@ void update() {
     case S_SEGS: draw_segs(); break;
     case S_LAP: draw_lap(); break;
     case S_REC: draw_rec(); break;
+    case S_TEST: draw_test(); break;
   }
   draw_nav();
   // Standby countdown, on every screen (a touch cancels it).

@@ -12,6 +12,12 @@ struct Settings {
   // minutes; 0 = never. Not on the UI.
   int sleep_min = 2;
   int off_min = 5;
+  // Servo test (src/servo, TEST screen): pulse range for 0..180 deg and the
+  // two switch positions.
+  int servo_min_us = 500;
+  int servo_max_us = 2500;
+  int servo_a_deg = 60;
+  int servo_b_deg = 120;
 
   void load();
   void save() const;

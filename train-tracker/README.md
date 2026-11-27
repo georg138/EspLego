@@ -47,6 +47,21 @@ blocking the device's connection back to the Mac: allow the venv's Python
 (System Settings > Network > Firewall > Options, or `socketfilterfw --add`).
 If `.local` does not resolve, pass the IP with `--upload-port`.
 
+### RFID2 + servo test (TEST screen)
+
+- **M5Stack Unit RFID2** (WS1850S, I2C 0x28) on **Port A** (red). Polled every
+  20 ms; the same tag within 1 s counts as one pass. TEST shows the last UID
+  (green for 1 s after a read), its age, passes, distinct tags and the four
+  reads before; every pass is also logged on the serial console.
+- **M5Stack Servo Kit 180 deg** through the kit's Grove-to-servo adapter on
+  **Port B** (signal on the yellow line = the port's out pin, GPIO9; 5 V
+  from the port, switched on at boot). A / B move to the two switch positions (A/B -5/+5 adjust and store
+  them), SWEEP runs 0 -> 180 -> 0. The pulse stops 1 s after the last move.
+  Pulse range `Settings::servo_min_us` / `servo_max_us` (500 / 2500 us).
+- **TAG>SV**: each tag pass flips the servo between A and B (any screen), the
+  "train passes a tag, the switch throws" idea.
+- Reading a tag or moving the servo counts as activity (no sleep).
+
 ### Sleep and power-off
 
 Standing still with nothing going on, it goes to deep sleep after 2 min and

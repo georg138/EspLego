@@ -7,6 +7,8 @@
 #include "app.h"
 #include "net.h"
 #include "power.h"
+#include "rfid.h"
+#include "servo.h"
 #include "sdlog.h"
 
 namespace standby {
@@ -63,7 +65,11 @@ void deep_sleep() {
 }
 
 bool active() {
-  return !g_pipe.yaw.stationary() || M5.Touch.getCount() > 0 || sdlog::recording() ||
+  static uint32_t last_reads = 0;
+  const uint32_t r = rfid::reads();
+  const bool tag = r != last_reads;
+  last_reads = r;
+  return tag || servo::powered() || !g_pipe.yaw.stationary() || M5.Touch.getCount() > 0 || sdlog::recording() ||
          g_replay.loaded || net::ota_active() || power::usb();
 }
 
