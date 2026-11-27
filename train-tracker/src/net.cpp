@@ -6,6 +6,7 @@
 
 #include "imu_task.h"
 #include "sdlog.h"
+#include "web.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -97,6 +98,7 @@ void loop() {
   if (up && !g_ip[0]) {
     snprintf(g_ip, sizeof g_ip, "%s", WiFi.localIP().toString().c_str());
     if (!g_ota_started) start_ota();
+    web::begin();
   } else if (!up && g_ip[0]) {
     g_ip[0] = 0;
   }

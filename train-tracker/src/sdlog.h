@@ -17,9 +17,14 @@ void bus_lock();
 void bus_unlock();
 
 // --- recording (asynchronous: the SD task does the work) ---
-void start_recording();
+// note: optional extra line written after the CSV header (e.g. "#cal,...").
+void start_recording(const char* note = nullptr);
 void stop_recording();
 bool recording();
+// Bumped each time a recording's file is closed (asynchronously, shortly after
+// stop_recording()): reload the list when it changes.
+uint32_t closed_count();
+void notify_list_changed();             // a file was deleted elsewhere (web)
 void push(const tracking::Sample& s);   // main loop, only while recording()
 const char* rec_name();
 uint32_t rec_bytes();
@@ -38,6 +43,9 @@ uint32_t file_size(int i);
 bool replay_open(const char* name);
 void replay_close();
 bool replay_next(tracking::Sample& s);   // false at end of file
+// The "#cal,bgx,bgy,bgz,ux,uy,uz" line of the file being replayed, once
+// replay_next() has passed it (it comes right after the header).
+bool replay_cal(float bias[3], float up[3]);
 float replay_progress();
 
 }  // namespace sdlog

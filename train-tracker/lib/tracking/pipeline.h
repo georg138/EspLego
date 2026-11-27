@@ -42,7 +42,9 @@ class Pipeline {
   }
 
  private:
-  void pool_radius(Segment& s) const;
+  void pool_radius(Segment& s);
+  float split_cm_now_ = 0;   // current R40/R56 split of the measured radius (0 = params)
+  float scale_ = 1.0f;       // measured / true radius, learned from two clusters
   std::deque<Segment> segments_;
   uint32_t seg_total_ = 0, n_ = 0;
   int64_t last_t_us_ = 0;

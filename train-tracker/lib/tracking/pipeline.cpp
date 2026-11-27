@@ -1,34 +1,57 @@
 #include "pipeline.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace tracking {
 
-// Weighted mean of this curve's accel radius and those of recent curves at a
-// similar turn rate; one curve alone is noisy at low speed.
-void Pipeline::pool_radius(Segment& s) const {
+// Classifies a curve by its accel radius: relative to the other recent
+// curves when two radii are present, else against split_cm (scaled by what
+// an earlier two-radius stretch taught). See RadiusEstimator::Params.
+void Pipeline::pool_radius(Segment& s) {
   if (!s.radius_cm_valid) return;
   const auto& rp = radius.params();
-  double sw = s.radius_weight, sx = s.radius_weight * s.radius_cm;
-  int n = 1;
+  struct C { float cm, w; };
+  C c[kMaxSegments + 1];
+  int n = 0;
+  c[n++] = {s.radius_cm, s.radius_weight};
   for (const auto& g : segments_) {
     if (g.type == SegType::STRAIGHT || !g.radius_cm_valid) continue;
     if ((s.t_start_us - g.t_start_us) * 1e-6f > rp.pool_window_s) continue;
-    if (std::fabs(g.mean_rate / s.mean_rate - 1.0f) > rp.pool_rate_tol) continue;
-    sw += g.radius_weight;
-    sx += g.radius_weight * g.radius_cm;
-    ++n;
+    c[n++] = {g.radius_cm, g.radius_weight};
   }
+  float lo = c[0].cm, hi = c[0].cm;
+  for (int i = 1; i < n; i++) { lo = std::min(lo, c[i].cm); hi = std::max(hi, c[i].cm); }
+
+  const bool two = lo > 0 && hi / lo >= rp.cluster_ratio;
+  const float split = two ? std::sqrt(lo * hi) : rp.split_cm * scale_;
+  const bool low = s.radius_cm < split;
+  double sw = 0, sx = 0, lw = 0, lx = 0, hw = 0, hx = 0;
+  int m = 0;
+  for (int i = 0; i < n; i++) {
+    const bool l = c[i].cm < split;
+    (l ? lw : hw) += c[i].w;
+    (l ? lx : hx) += c[i].w * c[i].cm;
+    if (two && l != low) continue;
+    sw += c[i].w;
+    sx += c[i].w * c[i].cm;
+    ++m;
+  }
+  if (two && lw > 0 && hw > 0)  // both groups seen: how far off the absolute values are
+    scale_ = 0.5f * float(lx / lw / 32.0 + hx / hw / 44.8);
+  split_cm_now_ = two ? split : rp.split_cm * scale_;
   s.radius_cm_mean = static_cast<float>(sx / sw);
-  s.radius_cm_n = n;
-  s.radius = s.radius_cm_mean < rp.split_cm ? Radius::R40 : Radius::R56;
-  s.radius_certain = true;
+  s.radius_cm_n = m;
+  s.radius = (two ? low : s.radius_cm_mean < split) ? Radius::R40 : Radius::R56;
+  // one group only: trust it when it is clearly away from the split
+  s.radius_certain = two || std::fabs(s.radius_cm_mean / split - 1.0f) > 0.08f;
 }
 
 Radius Pipeline::live_radius(bool* certain) const {
   if (radius.live_valid()) {
     if (certain) *certain = true;
-    return radius.live_cm() < radius.params().split_cm ? Radius::R40 : Radius::R56;
+    const float split = split_cm_now_ > 0 ? split_cm_now_ : radius.params().split_cm;
+    return radius.live_cm() < split ? Radius::R40 : Radius::R56;
   }
   return seg.live_radius(certain);
 }
@@ -41,6 +64,8 @@ void Pipeline::reset() {
   segments_.clear();
   seg_total_ = n_ = 0;
   last_t_us_ = 0;
+  split_cm_now_ = 0;
+  scale_ = 1.0f;
   hist_head_ = hist_n_ = 0;
   for (float& h : hist_) h = 0;
   bin_sum_ = 0;

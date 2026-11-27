@@ -116,7 +116,12 @@ void Segmenter::update(int64_t t_us, float rate) {
     angle_ = d;
     return;
   }
-  if (mag < p_.curve_exit_dps || opposite) {
+  float exit = p_.curve_exit_dps;
+  if (confirmed_) {
+    const float dur = (t_us - start_t_) * 1e-6f;
+    if (dur > 0) exit = std::max(exit, p_.dip_frac * std::fabs(angle_) / dur);
+  }
+  if (mag < exit || opposite) {
     if (!below_) {
       below_ = true;
       below_since_ = t_us;

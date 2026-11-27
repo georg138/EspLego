@@ -24,12 +24,14 @@ SemaphoreHandle_t g_mtx = nullptr;
 bool g_present = false;
 std::atomic<int64_t> g_free{-1};
 std::atomic<bool> g_free_dirty{false};
+std::atomic<uint32_t> g_closed{0};  // recordings finished (file closed) since boot
 
 tracking::SpscRing<tracking::Sample> g_ring;
 std::atomic<int> g_cmd{0};  // 1 = start, 2 = stop
 std::atomic<bool> g_rec{false}, g_err{false};
 std::atomic<uint32_t> g_bytes{0};
 char g_recname[20] = "";
+char g_note[128] = "";
 volatile uint32_t g_rec_t0_ms = 0, g_rec_t_ms = 0;
 
 struct FileInfo { char name[20]; uint32_t size; };
@@ -40,6 +42,8 @@ File g_rf;
 char g_rbuf[4096];
 int g_rlen = 0, g_rpos = 0;
 uint32_t g_rsize = 0;
+float g_cal[6];
+bool g_cal_ok = false;
 
 struct Lock {
   Lock() { bus_lock(); }
@@ -135,6 +139,7 @@ void sd_task(void*) {
     open = false;
     g_rec = false;
     g_free_dirty = true;
+    ++g_closed;  // tells the UI the file list changed
   };
 
   for (;;) {
@@ -156,9 +161,11 @@ void sd_task(void*) {
       }
       g_err = !ok;
       if (ok) {
-        const char* hdr = "t_us,gx,gy,gz,ax,ay,az\n";
-        { Lock l; f.write(reinterpret_cast<const uint8_t*>(hdr), strlen(hdr)); }
-        g_bytes = strlen(hdr);
+        char hdr[160];
+        const int hl = snprintf(hdr, sizeof hdr, "t_us,gx,gy,gz,ax,ay,az\n%s%s", g_note,
+                                g_note[0] ? "\n" : "");
+        { Lock l; f.write(reinterpret_cast<const uint8_t*>(hdr), hl); }
+        g_bytes = hl;
         g_ring.clear();
         t0 = -1;
         open = true;
@@ -217,12 +224,17 @@ void begin() {
 
 bool present() { return g_present; }
 
-void start_recording() { g_cmd = 1; }
+void start_recording(const char* note) {
+  snprintf(g_note, sizeof g_note, "%s", note ? note : "");
+  g_cmd = 1;
+}
 void stop_recording() {
   g_rec = false;  // main loop stops pushing; the task then drains and closes
   g_cmd = 2;
 }
 bool recording() { return g_rec; }
+uint32_t closed_count() { return g_closed; }
+void notify_list_changed() { g_free_dirty = true; ++g_closed; }
 void push(const tracking::Sample& s) { if (g_rec) g_ring.push(s); }
 const char* rec_name() { return g_recname; }
 uint32_t rec_bytes() { return g_bytes; }
@@ -253,6 +265,7 @@ bool replay_open(const char* name) {
   if (!g_rf) return false;
   g_rsize = g_rf.size();
   g_rlen = g_rpos = 0;
+  g_cal_ok = false;
   return true;
 }
 
@@ -296,8 +309,19 @@ bool replay_next(tracking::Sample& s) {
     *nl = 0;
     char* line = g_rbuf + g_rpos;
     g_rpos = int(nl - g_rbuf) + 1;
+    if (strncmp(line, "#cal,", 5) == 0) {
+      g_cal_ok = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &g_cal[0], &g_cal[1], &g_cal[2],
+                        &g_cal[3], &g_cal[4], &g_cal[5]) == 6;
+      continue;
+    }
     if (parse_line(line, s)) return true;
   }
+}
+
+bool replay_cal(float bias[3], float up[3]) {
+  if (!g_cal_ok) return false;
+  for (int i = 0; i < 3; i++) { bias[i] = g_cal[i]; up[i] = g_cal[3 + i]; }
+  return true;
 }
 
 float replay_progress() {

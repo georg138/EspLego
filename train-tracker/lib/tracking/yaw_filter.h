@@ -45,6 +45,12 @@ class YawFilter {
   const float* up() const { return calibrated_ ? up_ : nullptr; }
   // Progress through the current stationary-detection window, 0..1.
   float calib_progress() const { return progress_; }
+  // Gyro bias (deg/s, all three axes) of the last calibration.
+  const float* bias() const { return bias_; }
+  // Take a calibration from elsewhere (the "#cal" line of a recording): a
+  // replayed run that starts moving straight away has no stationary second
+  // to calibrate on.
+  void set_calibration(const float bias[3], const float up[3]);
 
  private:
   void finish_block();

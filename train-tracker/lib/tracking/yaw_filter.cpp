@@ -50,6 +50,18 @@ void YawFilter::finish_block() {
   calibrated_ = true;
 }
 
+void YawFilter::set_calibration(const float bias[3], const float up[3]) {
+  int best = 2;
+  for (int i = 0; i < 3; i++) {
+    bias_[i] = bias[i];
+    up_[i] = up[i];
+    if (std::fabs(up[i]) > std::fabs(up[best])) best = i;
+  }
+  axis_ = best;
+  sign_ = up[best] >= 0 ? 1 : -1;
+  calibrated_ = true;
+}
+
 void YawFilter::update(const Sample& s) {
   float dt = 0.005f;
   if (have_last_) {
