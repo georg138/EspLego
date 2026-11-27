@@ -18,6 +18,7 @@ namespace net {
 namespace {
 
 char g_ip[16] = "";
+volatile bool g_ota_active = false;
 
 #if LINK_ENABLED
 bool g_ota_started = false;
@@ -46,6 +47,7 @@ void start_ota() {
 #endif
   ArduinoOTA.setRebootOnSuccess(true);
   ArduinoOTA.onStart([] {
+    g_ota_active = true;
     // A recording would race the flash writes for nothing; the IMU task stops
     // touching I2C so the upload gets the CPU and bus to itself.
     if (sdlog::recording()) sdlog::stop_recording();
@@ -61,8 +63,12 @@ void start_ota() {
     snprintf(b, sizeof b, "OTA update %d%%", pct);
     draw_ota(b, pct, TFT_CYAN);
   });
-  ArduinoOTA.onEnd([] { draw_ota("OTA done, rebooting", 100, TFT_GREEN); });
+  ArduinoOTA.onEnd([] {
+    g_ota_active = false;
+    draw_ota("OTA done, rebooting", 100, TFT_GREEN);
+  });
   ArduinoOTA.onError([](ota_error_t e) {
+    g_ota_active = false;
     Serial.printf("OTA error %u\n", unsigned(e));
     draw_ota("OTA failed", -1, TFT_RED);
     delay(1500);
@@ -107,6 +113,7 @@ State state() {
 }
 
 const char* ip() { return g_ip; }
+bool ota_active() { return g_ota_active; }
 
 const char* hostname() {
 #if LINK_ENABLED

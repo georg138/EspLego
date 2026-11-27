@@ -47,6 +47,18 @@ blocking the device's connection back to the Mac: allow the venv's Python
 (System Settings > Network > Firewall > Options, or `socketfilterfw --add`).
 If `.local` does not resolve, pass the IP with `--upload-port`.
 
+### Sleep and power-off
+
+Standing still with nothing going on, it goes to deep sleep after 2 min and
+switches itself off after 5 min (both counted from the last activity; 30 s
+before sleeping a "SLEEP in .. s" box appears). Activity = moving, touching
+the screen, recording, a replay, an OTA upload, or USB power attached (so it
+never sleeps on the bench). While asleep a **touch** wakes it (a normal boot;
+the power button does not reach the ESP32 on the CoreS3). Once off, the
+**power button** turns it on. It also switches off at 3 % battery. Asleep or
+off it is not on Wi-Fi: wake it before an OTA upload. Times are
+`Settings::sleep_min` / `off_min` (NVS, 0 = never).
+
 The header shows the battery (AXP2101 gauge: %, `+` while charging; the REC
 screen adds the voltage). At 15 % and below it turns red and the whole screen
 gets a blinking red frame.

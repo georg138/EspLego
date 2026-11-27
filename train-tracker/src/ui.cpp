@@ -11,6 +11,7 @@
 #include "net.h"
 #include "power.h"
 #include "sdlog.h"
+#include "standby.h"
 
 using namespace tracking;
 
@@ -579,6 +580,18 @@ void update() {
     case S_REC: draw_rec(); break;
   }
   draw_nav();
+  // Standby countdown, on every screen (a touch cancels it).
+  const int sleep_in = standby::seconds_to_sleep();
+  if (sleep_in >= 0) {
+    char b[24];
+    snprintf(b, sizeof b, "SLEEP in %d s", sleep_in);
+    big();
+    const int w = cv.textWidth(b) + 24;
+    cv.fillRoundRect((W - w) / 2, 80, w, 40, 6, ORANGE);
+    put(W / 2, 87, b, BLACK, 1);
+    normal();
+    put(W / 2, 124, "touch to stay on", ORANGE, 1);
+  }
   // Low battery: a blinking red frame on every screen (the badge is only on some).
   if (power::low() && (now / 500) % 2)
     for (int i = 0; i < 3; i++) cv.drawRect(i, i, W - 2 * i, H - 2 * i, RED);
