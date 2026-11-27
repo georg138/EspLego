@@ -5,6 +5,7 @@
 #include "net.h"
 #include "power.h"
 #include "sdlog.h"
+#include "standby.h"
 #include "ui.h"
 
 tracking::Pipeline g_pipe;
@@ -69,6 +70,7 @@ static void replay_step() {
 }
 
 void setup() {
+  standby::boot_check();  // may power off right here (off time reached asleep)
   auto cfg = M5.config();
   cfg.internal_mic = false;
   cfg.internal_spk = false;
@@ -87,6 +89,7 @@ void loop() {
   M5.update();
   imu::i2c_unlock();
   power::update();
+  standby::loop();
 
   tracking::Sample s;
   while (imu::pop(s)) {

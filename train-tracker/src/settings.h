@@ -8,6 +8,10 @@ struct Settings {
   float min_dur_s = 0.25f;
   int expected_kinks = 0;
   bool auto_lap = false;
+  // Auto standby (src/standby): deep sleep / power off after this many idle
+  // minutes; 0 = never. Not on the UI.
+  int sleep_min = 2;
+  int off_min = 5;
 
   void load();
   void save() const;

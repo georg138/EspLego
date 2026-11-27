@@ -14,5 +14,6 @@ void loop();            // main loop; blocks while an OTA upload is running
 State state();
 const char* ip();       // "" until connected
 const char* hostname();
+bool ota_active();      // an upload is running
 
 }  // namespace net

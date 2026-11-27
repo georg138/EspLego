@@ -10,6 +10,8 @@ void Settings::load() {
   min_dur_s = p.getFloat("mindur", min_dur_s);
   expected_kinks = p.getInt("kinks", expected_kinks);
   auto_lap = p.getBool("autolap", auto_lap);
+  sleep_min = p.getInt("sleepmin", sleep_min);
+  off_min = p.getInt("offmin", off_min);
   p.end();
 }
 
@@ -21,6 +23,8 @@ void Settings::save() const {
   p.putFloat("mindur", min_dur_s);
   p.putInt("kinks", expected_kinks);
   p.putBool("autolap", auto_lap);
+  p.putInt("sleepmin", sleep_min);
+  p.putInt("offmin", off_min);
   p.end();
 }
 

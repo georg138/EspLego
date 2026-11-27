@@ -10,6 +10,7 @@ bool known();         // false until the first read
 int level();          // 0..100 %
 int millivolts();
 bool charging();
+bool usb();            // external 5 V present (charging or already full)
 bool low();           // <= 15 % and not charging
 
 }  // namespace power
