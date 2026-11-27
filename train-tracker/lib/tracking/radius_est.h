@@ -7,7 +7,7 @@ namespace tracking {
 
 // Absolute curve radius from the centripetal acceleration, independent of the
 // train's speed: on a circle a = omega^2 * R, so over a whole curve
-//   R = |sum(a_h - baseline)| / sum(omega^2)
+//   R = sum((a_h - baseline) * omega^2) / sum(omega^4)   (least squares)
 // with a_h the accelerometer reading minus its component along gravity (the
 // horizontal part, in the device frame, which turns with the car, so the
 // centripetal direction stays fixed in it for the whole curve) and
@@ -20,6 +20,10 @@ class RadiusEstimator {
     // Baseline = running mean of the straight's horizontal accel, turning into
     // an exponential mean of this time constant on long straights (tilt changes).
     float baseline_tau_s = 3.0f;
+    // Skip this much of each straight before updating the baseline: right
+    // after a curve the car is still swinging out of it, and a short straight
+    // between two curves would otherwise replace a good baseline with that.
+    float baseline_settle_s = 0.3f;
     // Below this mean turn rate the centripetal accel drowns in tilt/vibration
     // (R40 at 20 deg/s is 0.004 g).
     float min_rate_dps = 20.0f;
@@ -28,9 +32,15 @@ class RadiusEstimator {
     float split_cm = 38.0f;
     // Anything outside is a bad reading (no centripetal signal, a jolt).
     float min_cm = 15.0f, max_cm = 120.0f;
-    // Pooling (Pipeline): curves within this turn-rate ratio and time window
-    // count as the same radius at the same speed.
-    float pool_rate_tol = 0.12f;
+    // Classification (Pipeline). The measured radius reads high on real cars
+    // (they lean out in curves: run_004 R40 41 cm / R56 60 cm, run_006 48 / 55),
+    // so the absolute split above is only the fallback. When the valid curves
+    // of the last pool_window_s spread by more than cluster_ratio (max/min),
+    // there are two radii: the lower group is R40, split at the geometric
+    // midpoint, and each curve pools with its own group. That also learns a
+    // scale factor (measured / true) that moves split_cm for later stretches
+    // with only one radius in the window.
+    float cluster_ratio = 1.10f;
     float pool_window_s = 40.0f;
   };
 
@@ -52,6 +62,13 @@ class RadiusEstimator {
   float live_cm() const;
   bool live_valid() const;
 
+  // For the display: horizontal accel minus the straight's baseline, smoothed
+  // (~0.3 s), in g. Along the learned lateral axis (+ = toward a left curve's
+  // centre) once known, else its magnitude.
+  float side_g() const;
+  float baseline_g() const;   // magnitude of the current baseline (tilt/offset), g
+  bool axis_known() const { return lat_known(); }
+
  private:
   bool valid(double cm, double w, int n, float dur_s) const;
   double estimate_cm(int sign) const;
@@ -71,8 +88,11 @@ class RadiusEstimator {
   double lat_sum_[3] = {0, 0, 0};
   int lat_n_ = 0;
   int curve_sign_ = 0;
-  double sa_[3] = {0, 0, 0};  // sum of baseline-corrected horizontal accel, g
-  double sw_ = 0;             // sum of omega^2, (rad/s)^2
+  float side_[3] = {0, 0, 0};  // smoothed h - base_, for side_g()
+  double sa_[3] = {0, 0, 0};  // sum of baseline-corrected horizontal accel * omega^2
+  double sw_ = 0;             // sum of omega^2, (rad/s)^2 (validity: rms rate)
+  double sw4_ = 0;            // sum of omega^4
+  int64_t straight_t0_ = 0;
   int n_ = 0;
   float last_cm_ = 0, last_w_ = 0;
   bool last_valid_ = false;

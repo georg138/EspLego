@@ -40,6 +40,11 @@ class Segmenter {
     float curve_exit_dps = 6.0f;
     float min_curve_s = 0.25f;      // shorter bursts are bumps, not curves
     float exit_hold_s = 0.15f;      // rate must stay low this long to end a curve
+    // A short straight between two curves often never gets below exit_dps
+    // (the car body is still turning out of one curve while entering the
+    // next): a confirmed curve also ends when the rate drops below this
+    // fraction of its own mean rate (R40 at 0.8 m/s: 140 deg/s -> 28).
+    float dip_frac = 0.2f;
     float min_angle_deg = 10.0f;    // less than half a piece = noise
     float min_straight_s = 0.2f;    // shorter straights are not reported
     int kink_max_pieces = 1;

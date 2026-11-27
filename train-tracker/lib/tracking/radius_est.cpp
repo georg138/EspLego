@@ -13,13 +13,13 @@ double norm(const double* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2]
 
 // sign: +1 left, -1 right.
 double RadiusEstimator::estimate_cm(int sign) const {
-  if (sw_ <= 0) return 0;
+  if (sw4_ <= 0) return 0;
   double a = norm(sa_);
   if (lat_known()) {
     const double ln = norm(lat_sum_);
     a = sign * (sa_[0] * lat_sum_[0] + sa_[1] * lat_sum_[1] + sa_[2] * lat_sum_[2]) / ln;
   }
-  return a * kG / sw_ * 100.0;
+  return a * kG / sw4_ * 100.0;
 }
 
 void RadiusEstimator::reset() { *this = RadiusEstimator(p_); }
@@ -43,7 +43,7 @@ void RadiusEstimator::finish() {
     ++lat_n_;
   }
   for (double& v : sa_) v = 0;
-  sw_ = 0;
+  sw_ = sw4_ = 0;
   n_ = 0;
 }
 
@@ -60,7 +60,7 @@ void RadiusEstimator::update(const Sample& s, const float* up, bool stationary, 
     curve_t0_ = s.t_us;
     curve_sign_ = curve;
   }
-  if (curve == 0 && prev_curve_ != 0) base_n_ = 0;  // new straight, new baseline
+  if (curve == 0 && prev_curve_ != 0) straight_t0_ = s.t_us;
   prev_curve_ = curve;
 
   if (!up) return;
@@ -69,12 +69,17 @@ void RadiusEstimator::update(const Sample& s, const float* up, bool stationary, 
   float h[3];
   for (int i = 0; i < 3; i++) h[i] = a[i] - dot * up[i];
 
+  {
+    const float k = dt / (0.3f + dt);
+    for (int i = 0; i < 3; i++) side_[i] += k * ((h[i] - base_[i]) - side_[i]);
+  }
+
   if (curve == 0) {
     if (stationary) {
       // `up` was measured right here, so the horizontal reading is 0 by definition
       for (float& b : base_) b = 0;
       base_n_ = 0;
-    } else {
+    } else if ((s.t_us - straight_t0_) * 1e-6f >= p_.baseline_settle_s) {
       ++base_n_;
       const float k = std::max(1.0f / base_n_, dt / (p_.baseline_tau_s + dt));
       for (int i = 0; i < 3; i++) base_[i] += k * (h[i] - base_[i]);
@@ -82,8 +87,13 @@ void RadiusEstimator::update(const Sample& s, const float* up, bool stationary, 
     return;
   }
   const double w = rate_dps * kDeg;
-  for (int i = 0; i < 3; i++) sa_[i] += h[i] - base_[i];
-  sw_ += w * w;
+  // Least-squares fit of a = R * omega^2 through the origin: weights each
+  // sample by omega^2, so the entry/exit (little turning, transients) and any
+  // straight bit inside the curve hardly count.
+  const double w2 = w * w;
+  for (int i = 0; i < 3; i++) sa_[i] += (h[i] - base_[i]) * w2;
+  sw_ += w2;
+  sw4_ += w2 * w2;
   ++n_;
 }
 
@@ -91,6 +101,19 @@ float RadiusEstimator::live_cm() const { return static_cast<float>(estimate_cm(p
 
 bool RadiusEstimator::live_valid() const {
   return prev_curve_ != 0 && valid(live_cm(), sw_, n_, (last_t_ - curve_t0_) * 1e-6f);
+}
+
+float RadiusEstimator::side_g() const {
+  const double v[3] = {side_[0], side_[1], side_[2]};
+  if (!lat_known()) return static_cast<float>(norm(v));
+  const double ln = norm(lat_sum_);
+  if (ln <= 0) return static_cast<float>(norm(v));
+  return static_cast<float>((v[0] * lat_sum_[0] + v[1] * lat_sum_[1] + v[2] * lat_sum_[2]) / ln);
+}
+
+float RadiusEstimator::baseline_g() const {
+  const double v[3] = {base_[0], base_[1], base_[2]};
+  return static_cast<float>(norm(v));
 }
 
 }  // namespace tracking

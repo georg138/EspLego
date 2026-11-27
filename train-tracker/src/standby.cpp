@@ -10,6 +10,7 @@
 #include "rfid.h"
 #include "servo.h"
 #include "sdlog.h"
+#include "web.h"
 
 namespace standby {
 namespace {
@@ -70,7 +71,7 @@ bool active() {
   const bool tag = r != last_reads;
   last_reads = r;
   return tag || servo::powered() || !g_pipe.yaw.stationary() || M5.Touch.getCount() > 0 || sdlog::recording() ||
-         g_replay.loaded || net::ota_active() || power::usb();
+         g_replay.loaded || net::ota_active() || web::busy() || power::usb();
 }
 
 }  // namespace

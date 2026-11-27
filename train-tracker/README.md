@@ -47,6 +47,22 @@ blocking the device's connection back to the Mac: allow the venv's Python
 (System Settings > Network > Firewall > Options, or `socketfilterfw --add`).
 If `.local` does not resolve, pass the IP with `--upload-port`.
 
+### Recordings over Wi-Fi
+
+Once Wi-Fi is up, `http://esplego-tracker-1.local/` (or the IP from the LIVE
+screen) lists the `run_NNN.csv` files with download and delete. For scripts:
+
+```sh
+curl http://esplego-tracker-1.local/list.txt            # "name size" per line
+curl -O http://esplego-tracker-1.local/run_004.csv
+for f in $(curl -s http://esplego-tracker-1.local/list.txt | cut -d' ' -f1); do
+  curl -sO http://esplego-tracker-1.local/$f; done          # all of them
+```
+
+The file being recorded is not offered (409 until it is stopped). A request
+keeps the tracker awake for 10 s after it ends, but it has to be awake to start
+one (touch it, or keep USB attached).
+
 ### RFID2 + servo test (TEST screen)
 
 - **M5Stack Unit RFID2** (WS1850S, I2C 0x28) on **Port A** (red). Polled every
@@ -91,12 +107,17 @@ gets a blinking red frame.
 
 ## Screens
 
-Four buttons along the bottom edge.
+Five buttons along the bottom edge.
 
 - **LIVE** yaw-rate graph of the last 10 s with the curve enter/exit
   thresholds (red dashed), heading as a compass needle plus number, current
   state S/L/R with R40/R56 tag and live angle while in a curve, calibration
   status (bias, "STATIONARY" / "moving", yaw axis picked from gravity).
+  Bottom right, the sideways accel the radius comes from: `side` (smoothed,
+  baseline removed; signed and cyan once the lateral axis is learned, + =
+  toward a left curve's centre), `base` (the straight's tilt/offset baseline),
+  and what R40 / R56 would give at the current turn rate (omega^2 * R). In a
+  curve, `side` should sit near one of the two.
 - **SEGS** most recent segments, newest first: type, angle rounded to 22.5 deg,
   radius tag, duration, mean rate, KINK marker. A tag with `?` (e.g. `R40?`)
   means only one turn-rate cluster has been seen recently, so R40 is just the
@@ -110,14 +131,27 @@ Four buttons along the bottom edge.
   boot). While a replay is loaded, LIVE/SEGS/LAP show the replayed run under a
   red **REPLAY** banner and live samples are ignored; press STOP to go back to live.
 
-R40 vs R56: each curve's radius is also measured directly from the
-centripetal acceleration (`lib/tracking/radius_est`: R = sideways accel /
-turn rate squared, minus the straight before it to cancel floor tilt), then
-averaged with recent curves of similar turn rate. SEGS shows that mean in cm
-(white; grey = too slow to trust, then the turn-rate comparison decides). It
-works without a second radius on the layout, but needs speed: in the simulator
-(0.03 g vibration) it is reliable from about 0.3 m/s, marginal at 0.2 m/s and
-off below 20 deg/s turn rate. Split at 38 cm (R40 = 32 cm, R56 = 44.8 cm).
+R40 vs R56: each curve's radius is measured from the centripetal
+acceleration (`lib/tracking/radius_est`): a least-squares fit of
+sideways accel = R x turn rate^2 over the curve, so fast-turning samples count
+most and curve entries/exits hardly at all, minus the straight's baseline to
+cancel floor tilt. On real cars it reads high (they lean out in curves:
+run_004 at 0.8 m/s gave R40 41 cm / R56 60 cm, run_006 at 0.5 m/s 48 / 55),
+so the tag is relative: when the valid curves of the last 40 s spread by more
+than 10 %, the lower group is R40 and each curve pools with its own group. With
+only one radius in that window it falls back to the 38 cm split (R40 = 32 cm,
+R56 = 44.8 cm), corrected by the scale learned from the last two-radius
+stretch, and shows `?` unless clearly away from it. So the first R40 curves of a
+run before any R56 one may be wrong. SEGS shows the pooled value in cm (white;
+grey = too slow to trust, then the turn-rate comparison decides). Needs speed:
+reliable from about 0.3 m/s in the simulator, off below 20 deg/s turn rate.
+
+A curve also ends when the turn rate dips below 20 % of its own mean, since
+the short straight between two curves often never gets below the exit
+threshold at speed. Recordings carry a `#cal,` line (gyro bias + gravity at REC
+time), so a replay of a run that starts moving at once still calibrates. The
+regression tests replay `test/data/run_004.csv` and `run_006.csv` (the layout
+180 deg R56, S, 90 deg R40, S, 90 deg R40, S) and check every curve.
 
 Sequence notation: `S` straight, `L4` = left curve of 4 pieces (4 x 22.5 deg),
 `R1k` = right curve of 1 piece flagged as a possible switch kink, `w` suffix =

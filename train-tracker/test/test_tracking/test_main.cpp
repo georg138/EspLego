@@ -1,6 +1,8 @@
 #include <unity.h>
 
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -321,6 +323,85 @@ void test_ring() {
   TEST_ASSERT_FALSE(r.pop(v));
 }
 
+// ---------------- recorded runs (test/data) ----------------
+// Real CoreS3 recordings on the layout: 180 deg R56, straight, 90 deg R40,
+// straight, 90 deg R40, straight (16-stud straights, left turns).
+// run_004 ~0.8 m/s, run_006 ~0.5 m/s. Both start moving < 1 s after REC, so
+// they have no stationary second to calibrate on and predate the "#cal" line:
+// the parked end of the run (its last second) is fed in front instead.
+
+static std::vector<Segment> replay_file(const char* name) {
+  std::string path = __FILE__;
+  path = path.substr(0, path.find_last_of('/')) + "/../data/" + name;
+  FILE* f = fopen(path.c_str(), "r");
+  TEST_ASSERT_NOT_NULL_MESSAGE(f, path.c_str());
+  std::vector<Sample> all;
+  float cal[6];
+  bool have_cal = false;
+  char line[256];
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "#cal,", 5) == 0) {
+      have_cal = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &cal[0], &cal[1], &cal[2], &cal[3],
+                        &cal[4], &cal[5]) == 6;
+      continue;
+    }
+    Sample s;
+    long long t;
+    if (sscanf(line, "%lld,%f,%f,%f,%f,%f,%f", &t, &s.gx, &s.gy, &s.gz, &s.ax, &s.ay, &s.az) != 7)
+      continue;
+    s.t_us = t + 1500000;
+    all.push_back(s);
+  }
+  fclose(f);
+  Pipeline p;
+  if (have_cal) {
+    p.yaw.set_calibration(cal, cal + 3);
+  } else {
+    Sample m{};
+    int n = 0;
+    for (const auto& s : all)
+      if (s.t_us > all.back().t_us - 1000000) {
+        m.gx += s.gx; m.gy += s.gy; m.gz += s.gz;
+        m.ax += s.ax; m.ay += s.ay; m.az += s.az;
+        ++n;
+      }
+    m.gx /= n; m.gy /= n; m.gz /= n; m.ax /= n; m.ay /= n; m.az /= n;
+    for (int64_t t = 0; t < 1500000; t += 5000) {
+      Sample s = m;
+      s.t_us = t;
+      p.feed(s);
+    }
+  }
+  TEST_ASSERT_TRUE(p.yaw.calibrated());
+  for (const auto& s : all) p.feed(s);
+  std::vector<Segment> out;
+  for (const auto& g : p.segments())
+    if (g.type != SegType::STRAIGHT) out.push_back(g);
+  return out;
+}
+
+static void check_layout_run(const char* name) {
+  const auto v = replay_file(name);
+  TEST_ASSERT_EQUAL_INT(9, int(v.size()));  // 3 laps
+  bool seen56 = false;
+  for (size_t i = 0; i < v.size(); i++) {
+    const auto& g = v[i];
+    const bool big = (i % 3) == 2;  // each run starts at the first R40 curve
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s curve %u: %d pc, %.1f cm", name, unsigned(i), g.pieces,
+             g.radius_cm);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(big ? 8 : 4, g.pieces, msg);
+    TEST_ASSERT_EQUAL_MESSAGE(SegType::CURVE_L, g.type, msg);
+    TEST_ASSERT_TRUE_MESSAGE(g.radius_cm_valid, msg);
+    // before the first R56 curve there is nothing to compare with
+    if (seen56) TEST_ASSERT_EQUAL_MESSAGE(big ? Radius::R56 : Radius::R40, g.radius, msg);
+    if (big) seen56 = true;
+  }
+}
+
+void test_recorded_run_004_fast() { check_layout_run("run_004.csv"); }
+void test_recorded_run_006_slow() { check_layout_run("run_006.csv"); }
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -343,5 +424,7 @@ int main() {
   RUN_TEST(test_accel_radius_cancels_floor_tilt);
   RUN_TEST(test_accel_radius_mixed_pools_separately);
   RUN_TEST(test_accel_radius_invalid_without_signal);
+  RUN_TEST(test_recorded_run_004_fast);
+  RUN_TEST(test_recorded_run_006_slow);
   return UNITY_END();
 }

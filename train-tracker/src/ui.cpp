@@ -236,6 +236,24 @@ void draw_live() {
   snprintf(b, sizeof b, "%.0f~ of 360", wrapped);
   put(ccx, 136, b, GREY, 1);
 
+  // --- sideways accel (what the radius is computed from) vs what R40/R56
+  // would give at the current turn rate: a = omega^2 * R ---
+  {
+    const auto& re = g_pipe.radius;
+    const float w = g_pipe.yaw.yaw_rate_dps() * float(M_PI) / 180.0f;
+    const float g40 = w * w * 0.32f / 9.80665f, g56 = w * w * 0.448f / 9.80665f;
+    small();
+    snprintf(b, sizeof b, re.axis_known() ? "side %+.3fg" : "side %.3fg", re.side_g());
+    put(316, 148, b, re.axis_known() ? CYAN : WHITE, 2);
+    snprintf(b, sizeof b, "base %.3fg", re.baseline_g());
+    put(316, 161, b, GREY, 2);
+    snprintf(b, sizeof b, "R40 %.3fg", g40);
+    put(316, 174, b, GREY, 2);
+    snprintf(b, sizeof b, "R56 %.3fg", g56);
+    put(316, 187, b, GREY, 2);
+    normal();
+  }
+
   // --- status lines ---
   snprintf(b, sizeof b, "rate %+6.1f~/s", g_pipe.yaw.yaw_rate_dps());
   put(6, 140, b, WHITE);
@@ -392,12 +410,26 @@ void clamp_sel() {
   else if (sel_file < 0 || sel_file >= n) sel_file = n - 1;
 }
 
+uint32_t g_list_closed = 0;  // sdlog::closed_count() when the list was loaded
+
 void enter_rec() {
+  g_list_closed = sdlog::closed_count();
   if (!sdlog::recording()) sdlog::refresh_list();
   clamp_sel();
 }
 
+// A recording that was just stopped appears once its file is closed: reload
+// the list and select it (the newest).
+void refresh_rec_if_closed() {
+  const uint32_t c = sdlog::closed_count();
+  if (c == g_list_closed) return;
+  g_list_closed = c;
+  sdlog::refresh_list();
+  sel_file = sdlog::file_count() - 1;
+}
+
 void draw_rec() {
+  refresh_rec_if_closed();
   char b[64], t[16];
   normal();
   cv.fillRect(0, 0, W, 18, DARK);
@@ -607,7 +639,16 @@ void touch(int x, int y) {
         if (sdlog::recording()) {
           sdlog::stop_recording();
         } else if (!g_replay.loaded && sdlog::present()) {
-          sdlog::start_recording();
+          // the calibration at REC time, so a replay of a run that starts
+          // moving at once still has one
+          char cal[128] = "";
+          if (g_pipe.yaw.calibrated()) {
+            const float* b = g_pipe.yaw.bias();
+            const float* u = g_pipe.yaw.up();
+            snprintf(cal, sizeof cal, "#cal,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f", b[0], b[1], b[2], u[0], u[1],
+                     u[2]);
+          }
+          sdlog::start_recording(cal);
         }
       } else if (FILE_PREV.in(x, y) && sel_file > 0) --sel_file;
       else if (FILE_NEXT.in(x, y) && sel_file < sdlog::file_count() - 1) ++sel_file;

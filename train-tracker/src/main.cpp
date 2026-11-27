@@ -62,6 +62,8 @@ static void replay_step() {
         break;
       }
       g_have_pending = true;
+      float b[3], u[3];
+      if (!g_pipe.yaw.calibrated() && sdlog::replay_cal(b, u)) g_pipe.yaw.set_calibration(b, u);
     }
     if (g_pending.t_us > g_replay_clock_us) break;
     g_pipe.feed(g_pending);
