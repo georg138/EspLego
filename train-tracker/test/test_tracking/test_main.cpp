@@ -380,18 +380,19 @@ static std::vector<Segment> replay_file(const char* name) {
   return out;
 }
 
-static void check_layout_run(const char* name) {
+// first_big: index of the first 180 deg R56 curve in the run (0..2)
+static void check_layout_run(const char* name, SegType dir, int first_big) {
   const auto v = replay_file(name);
   TEST_ASSERT_EQUAL_INT(9, int(v.size()));  // 3 laps
   bool seen56 = false;
   for (size_t i = 0; i < v.size(); i++) {
     const auto& g = v[i];
-    const bool big = (i % 3) == 2;  // each run starts at the first R40 curve
+    const bool big = (i + 3 - first_big) % 3 == 0;
     char msg[96];
     snprintf(msg, sizeof msg, "%s curve %u: %d pc, %.1f cm", name, unsigned(i), g.pieces,
              g.radius_cm);
     TEST_ASSERT_EQUAL_INT_MESSAGE(big ? 8 : 4, g.pieces, msg);
-    TEST_ASSERT_EQUAL_MESSAGE(SegType::CURVE_L, g.type, msg);
+    TEST_ASSERT_EQUAL_MESSAGE(dir, g.type, msg);
     TEST_ASSERT_TRUE_MESSAGE(g.radius_cm_valid, msg);
     // before the first R56 curve there is nothing to compare with
     if (seen56) TEST_ASSERT_EQUAL_MESSAGE(big ? Radius::R56 : Radius::R40, g.radius, msg);
@@ -399,8 +400,12 @@ static void check_layout_run(const char* name) {
   }
 }
 
-void test_recorded_run_004_fast() { check_layout_run("run_004.csv"); }
-void test_recorded_run_006_slow() { check_layout_run("run_006.csv"); }
+// left turns, starting at the first R40 curve
+void test_recorded_run_004_fast() { check_layout_run("run_004.csv", SegType::CURVE_L, 2); }
+void test_recorded_run_006_slow() { check_layout_run("run_006.csv", SegType::CURVE_L, 2); }
+// the other way round (right turns), starting at the R56 curve
+void test_recorded_run_016_slow() { check_layout_run("run_016.csv", SegType::CURVE_R, 0); }
+void test_recorded_run_017_fast() { check_layout_run("run_017.csv", SegType::CURVE_R, 0); }
 
 int main() {
   UNITY_BEGIN();
@@ -426,5 +431,7 @@ int main() {
   RUN_TEST(test_accel_radius_invalid_without_signal);
   RUN_TEST(test_recorded_run_004_fast);
   RUN_TEST(test_recorded_run_006_slow);
+  RUN_TEST(test_recorded_run_016_slow);
+  RUN_TEST(test_recorded_run_017_fast);
   return UNITY_END();
 }
