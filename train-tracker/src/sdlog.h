@@ -31,6 +31,9 @@ uint32_t rec_bytes();
 uint32_t rec_seconds();
 size_t rec_dropped();
 bool rec_error();
+uint32_t rec_retries();                  // recovered write errors this recording
+uint32_t rec_gaps();                     // ... that still lost data
+const char* rec_error_text();            // why recording stopped ("" if it did not)
 int64_t free_bytes();                    // -1 until known; minus bytes written since
 
 // --- file list (call refresh_list() when entering the screen) ---

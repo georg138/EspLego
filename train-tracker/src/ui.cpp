@@ -457,9 +457,19 @@ void draw_rec() {
     if (sdlog::rec_dropped()) {
       snprintf(b, sizeof b, "dropped %u!", unsigned(sdlog::rec_dropped()));
       put(W - 4, 37, b, ORANGE, 2);
+    } else if (sdlog::rec_retries()) {
+      if (sdlog::rec_gaps())
+        snprintf(b, sizeof b, "SD retry %u gap %u", unsigned(sdlog::rec_retries()),
+                 unsigned(sdlog::rec_gaps()));
+      else
+        snprintf(b, sizeof b, "SD retry %u", unsigned(sdlog::rec_retries()));
+      put(W - 4, 37, b, ORANGE, 2);
     }
   } else if (sdlog::rec_error()) {
-    put(152, 28, "SD write/open failed", ORANGE);
+    small();
+    put(152, 24, "SD:", ORANGE);
+    put(152, 36, sdlog::rec_error_text(), ORANGE);
+    normal();
   } else {
     put(152, 28, g_replay.loaded ? "(stop replay to record)" : "idle", GREY);
   }
