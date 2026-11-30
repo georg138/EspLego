@@ -45,6 +45,12 @@ class Segmenter {
     // next): a confirmed curve also ends when the rate drops below this
     // fraction of its own mean rate (R40 at 0.8 m/s: 140 deg/s -> 28).
     float dip_frac = 0.2f;
+    // A single straight piece between two curves the same way is shorter than
+    // the car, so the rate only dips (to ~20 % of the curve's peak) instead of
+    // going quiet. Below valley_frac x peak and back above valley_rise x peak
+    // splits the curve at the lowest point.
+    float valley_frac = 0.3f;
+    float valley_rise = 0.6f;
     float min_angle_deg = 10.0f;    // less than half a piece = noise
     float min_straight_s = 0.2f;    // shorter straights are not reported
     int kink_max_pieces = 1;
@@ -71,6 +77,8 @@ class Segmenter {
   float live_angle_deg() const { return angle_ + hold_angle_; }
   float live_duration_s() const { return (last_t_ - start_t_) * 1e-6f; }
   Radius live_radius(bool* certain = nullptr) const;
+  // Counts curves split at a valley; the curve state stays the same across one.
+  uint32_t splits() const { return splits_; }
 
  private:
   struct Rate { int64_t t_us; float rate; };
@@ -90,6 +98,11 @@ class Segmenter {
   int64_t ramp_t0_ = 0;
   int64_t below_since_ = 0;
   bool below_ = false;
+  float peak_ = 0;             // highest |rate| of the current curve
+  bool in_valley_ = false;
+  float vmin_ = 0, vmin_angle_ = 0;
+  int64_t vmin_t_ = 0;
+  uint32_t splits_ = 0;
   std::deque<Rate> recent_;
   std::deque<Segment> out_;
 };

@@ -14,17 +14,28 @@ void Pipeline::pool_radius(Segment& s) {
   struct C { float cm, w; };
   C c[kMaxSegments + 1];
   int n = 0;
-  c[n++] = {s.radius_cm, s.radius_weight};
+  // One-piece curves (switch kinks) are too short for a steady fit (run_018:
+  // 18-36 cm for R40 kinks), so they are tagged against the split of the
+  // longer curves but never set it themselves.
+  if (!s.kink) c[n++] = {s.radius_cm, s.radius_weight};
   for (const auto& g : segments_) {
-    if (g.type == SegType::STRAIGHT || !g.radius_cm_valid) continue;
+    if (g.type == SegType::STRAIGHT || !g.radius_cm_valid || g.kink) continue;
     if ((s.t_start_us - g.t_start_us) * 1e-6f > rp.pool_window_s) continue;
     c[n++] = {g.radius_cm, g.radius_weight};
   }
-  float lo = c[0].cm, hi = c[0].cm;
+  float lo = n ? c[0].cm : 0, hi = lo;
   for (int i = 1; i < n; i++) { lo = std::min(lo, c[i].cm); hi = std::max(hi, c[i].cm); }
 
-  const bool two = lo > 0 && hi / lo >= rp.cluster_ratio;
+  const bool two = n > 0 && lo > 0 && hi / lo >= rp.cluster_ratio;
   const float split = two ? std::sqrt(lo * hi) : rp.split_cm * scale_;
+  if (s.kink) {
+    s.radius_cm_mean = s.radius_cm;
+    s.radius_cm_n = 1;
+    s.radius = s.radius_cm < split ? Radius::R40 : Radius::R56;
+    s.radius_certain = std::fabs(s.radius_cm / split - 1.0f) > 0.15f;
+    if (two) split_cm_now_ = split;
+    return;
+  }
   const bool low = s.radius_cm < split;
   double sw = 0, sx = 0, lw = 0, lx = 0, hw = 0, hx = 0;
   int m = 0;
@@ -79,7 +90,9 @@ void Pipeline::feed(const Sample& s) {
 
   yaw.update(s);
   const float rate = yaw.yaw_rate_dps();
+  const uint32_t splits = seg.splits();
   seg.update(s.t_us, rate);
+  if (seg.splits() != splits) radius.split();
   const SegType st = seg.state();
   radius.update(s, yaw.up(), yaw.stationary(),
                 st == SegType::STRAIGHT ? 0 : (st == SegType::CURVE_L ? 1 : -1),

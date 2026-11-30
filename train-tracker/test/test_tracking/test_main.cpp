@@ -373,10 +373,18 @@ static std::vector<Segment> replay_file(const char* name) {
     }
   }
   TEST_ASSERT_TRUE(p.yaw.calibrated());
-  for (const auto& s : all) p.feed(s);
+  // collect as they come: segments() only keeps the most recent ones
   std::vector<Segment> out;
-  for (const auto& g : p.segments())
-    if (g.type != SegType::STRAIGHT) out.push_back(g);
+  uint32_t seen = p.segment_count();
+  for (const auto& s : all) {
+    p.feed(s);
+    const auto& segs = p.segments();
+    for (uint32_t k = p.segment_count() - seen; k > 0; k--) {
+      const auto& g = segs[segs.size() - k];
+      if (g.type != SegType::STRAIGHT) out.push_back(g);
+    }
+    seen = p.segment_count();
+  }
   return out;
 }
 
@@ -407,6 +415,49 @@ void test_recorded_run_006_slow() { check_layout_run("run_006.csv", SegType::CUR
 void test_recorded_run_016_slow() { check_layout_run("run_016.csv", SegType::CURVE_R, 0); }
 void test_recorded_run_017_fast() { check_layout_run("run_017.csv", SegType::CURVE_R, 0); }
 
+// 90 deg R40, one straight piece, 90 deg R40, S, 180 deg R56, S, then through
+// a switch's diverging branch (left kink), an R40 piece straightening it (right
+// kink) and one straight piece before the R40 curve. Neither single straight
+// piece lets the rate go quiet (valley split; the one after the right kink is
+// not seen at all), and the kinks must not spoil the R40/R56 split.
+// The switch's branch turns ~30 deg left, then ~7.5 deg right (22.5 net); the
+// right part is counted in the following right kink.
+void test_recorded_run_018_switch() {
+  const auto v = replay_file("run_018.csv");
+  TEST_ASSERT_TRUE(v.size() >= 25);  // 5 laps (plus the start of the next curve)
+  for (size_t i = 0; i < 25; i++) {
+    const auto& g = v[i];
+    const int k = int(i % 5);  // 0, 1 R40 quarters, 2 R56 half, 3 kink left, 4 kink right
+    char msg[96];
+    snprintf(msg, sizeof msg, "run_018 curve %u: %d pc, %.1f cm", unsigned(i), g.pieces,
+             g.radius_cm);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(k < 2 ? 4 : k == 2 ? 8 : 1, g.pieces, msg);
+    TEST_ASSERT_EQUAL_MESSAGE(k == 4 ? SegType::CURVE_R : SegType::CURVE_L, g.type, msg);
+    TEST_ASSERT_EQUAL_MESSAGE(k >= 3, g.kink, msg);
+    if (k < 3 && i >= 1)  // the very first curve has nothing to compare with
+      TEST_ASSERT_EQUAL_MESSAGE(k == 2 ? Radius::R56 : Radius::R40, g.radius, msg);
+  }
+}
+
+// Same layout, but the straight piece sits between the switch and the R40
+// straightening piece. The run starts inside the R40 curve; check the two
+// full laps from the first switch on, plus the third pass through the switch.
+void test_recorded_run_019_switch() {
+  const auto v = replay_file("run_019.csv");
+  TEST_ASSERT_TRUE(v.size() >= 15);
+  for (size_t i = 3; i < 15; i++) {
+    const auto& g = v[i];
+    const int k = int((i - 3) % 5);  // 0 kink left, 1 kink right, 2, 3 R40 quarters, 4 R56 half
+    char msg[96];
+    snprintf(msg, sizeof msg, "run_019 curve %u: %d pc, %.1f cm", unsigned(i), g.pieces,
+             g.radius_cm);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(k < 2 ? 1 : k < 4 ? 4 : 8, g.pieces, msg);
+    TEST_ASSERT_EQUAL_MESSAGE(k == 1 ? SegType::CURVE_R : SegType::CURVE_L, g.type, msg);
+    TEST_ASSERT_EQUAL_MESSAGE(k < 2, g.kink, msg);
+    if (k >= 2) TEST_ASSERT_EQUAL_MESSAGE(k == 4 ? Radius::R56 : Radius::R40, g.radius, msg);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -433,5 +484,7 @@ int main() {
   RUN_TEST(test_recorded_run_006_slow);
   RUN_TEST(test_recorded_run_016_slow);
   RUN_TEST(test_recorded_run_017_fast);
+  RUN_TEST(test_recorded_run_018_switch);
+  RUN_TEST(test_recorded_run_019_switch);
   return UNITY_END();
 }

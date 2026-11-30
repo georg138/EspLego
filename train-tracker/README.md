@@ -151,12 +151,19 @@ reliable from about 0.3 m/s in the simulator, off below 20 deg/s turn rate.
 
 A curve also ends when the turn rate dips below 20 % of its own mean, since
 the short straight between two curves often never gets below the exit
-threshold at speed. Recordings carry a `#cal,` line (gyro bias + gravity at REC
+threshold at speed. A single straight piece between two curves the same way is
+shorter than the car, so there the rate only dips to ~20 % of the curve's peak:
+falling below 30 % of the peak and climbing back above 60 % splits the curve at
+the lowest point. One-piece curves (switch kinks) are too short for a steady
+radius fit, so they never set the R40/R56 split. Recordings carry a `#cal,` line (gyro bias + gravity at REC
 time), so a replay of a run that starts moving at once still calibrates. The
 regression tests replay `test/data/run_004.csv` and `run_006.csv` (the layout
 180 deg R56, S, 90 deg R40, S, 90 deg R40, S, left turns) and `run_016.csv` /
-`run_017.csv` (the same layout the other way round, 0.35 / 0.65 m/s) and check
-every curve.
+`run_017.csv` (the same layout the other way round, 0.35 / 0.65 m/s), and
+`run_018.csv` (90 deg R40, one straight piece, 90 deg R40, S, 180 deg R56, S,
+through a switch's diverging branch, an R40 piece straightening it, one
+straight piece) and `run_019.csv` (the straight piece before the straightening
+R40 instead), and check every curve.
 
 Sequence notation: `S` straight, `L4` = left curve of 4 pieces (4 x 22.5 deg),
 `R1k` = right curve of 1 piece flagged as a possible switch kink, `w` suffix =
