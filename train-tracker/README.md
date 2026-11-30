@@ -130,6 +130,9 @@ Five buttons along the bottom edge.
   laps), and +/- for curve enter / exit / min duration (stored in NVS, loaded at
   boot). While a replay is loaded, LIVE/SEGS/LAP show the replayed run under a
   red **REPLAY** banner and live samples are ignored; press STOP to go back to live.
+  The SD card occasionally fails a write: the recorder keeps the last 64 KB in
+  memory, reopens the file and rewrites what did not reach the card. REC then
+  shows `SD retry N`; `gap N` means data was lost anyway.
 
 R40 vs R56: each curve's radius is measured from the centripetal
 acceleration (`lib/tracking/radius_est`): a least-squares fit of
@@ -151,7 +154,9 @@ the short straight between two curves often never gets below the exit
 threshold at speed. Recordings carry a `#cal,` line (gyro bias + gravity at REC
 time), so a replay of a run that starts moving at once still calibrates. The
 regression tests replay `test/data/run_004.csv` and `run_006.csv` (the layout
-180 deg R56, S, 90 deg R40, S, 90 deg R40, S) and check every curve.
+180 deg R56, S, 90 deg R40, S, 90 deg R40, S, left turns) and `run_016.csv` /
+`run_017.csv` (the same layout the other way round, 0.35 / 0.65 m/s) and check
+every curve.
 
 Sequence notation: `S` straight, `L4` = left curve of 4 pieces (4 x 22.5 deg),
 `R1k` = right curve of 1 piece flagged as a possible switch kink, `w` suffix =

@@ -5,6 +5,7 @@
 #include <SPI.h>
 #include <esp_heap_caps.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,7 @@ namespace {
 constexpr size_t kRing = 4096;       // ~20 s of samples between main loop and SD task
 constexpr size_t kWriteBuf = 4096;   // one SD write per ~4 KB (~65 lines)
 constexpr int kMaxFiles = 64;
+constexpr uint32_t kHist = 65536;    // rewrite history for write-error recovery (~6 s)
 constexpr uint32_t kFlushMs = 1000;  // keeps a power loss to <= 1 s of data
 
 SemaphoreHandle_t g_mtx = nullptr;
@@ -30,6 +32,9 @@ tracking::SpscRing<tracking::Sample> g_ring;
 std::atomic<int> g_cmd{0};  // 1 = start, 2 = stop
 std::atomic<bool> g_rec{false}, g_err{false};
 std::atomic<uint32_t> g_bytes{0};
+std::atomic<uint32_t> g_retries{0};  // write errors recovered from in this recording
+std::atomic<uint32_t> g_gaps{0};     // ... of which lost data (more than the history)
+char g_errmsg[64] = "";
 char g_recname[20] = "";
 char g_note[128] = "";
 volatile uint32_t g_rec_t0_ms = 0, g_rec_t_ms = 0;
@@ -125,12 +130,78 @@ void sd_task(void*) {
   uint32_t last_flush = 0;
   bool open = false;
 
-  auto write_out = [&]() {
-    if (!n || !open) { n = 0; return; }
+  char path[32] = "";
+  // Every byte of the recording also goes into this history ring (PSRAM), so
+  // a failed write can be repaired without losing data. A failed write leaves
+  // the FatFs file in an error state (every later write fails too); how much
+  // of the recent data reached the card is unknown. So: reopen in append mode
+  // (remounting if needed), read the size the card really has, and rewrite
+  // everything after it from the history.
+  static uint8_t* hist = nullptr;
+  if (!hist) {
+    hist = static_cast<uint8_t*>(heap_caps_malloc(kHist, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  uint32_t stream = 0;  // bytes the file should have
+  auto remember = [&](const uint8_t* d, size_t len) {
+    if (!hist) return;
+    for (size_t i = 0; i < len; i++) hist[(stream + i) % kHist] = d[i];
+  };
+  auto recover = [&]() -> bool {  // caller has already added the data to `stream`
+    for (int attempt = 0; attempt < 4; attempt++) {
+      vTaskDelay(pdMS_TO_TICKS(100 << attempt));
+      Lock l;
+      f.close();
+      if (attempt >= 1) {  // the card itself may need a fresh start
+        SD.end();
+        g_present = false;
+        if (!mount()) continue;
+      }
+      f = SD.open(path, FILE_APPEND);
+      if (!f) continue;
+      const uint32_t have = f.size();
+      if (hist && have <= stream && stream - have <= kHist) {
+        bool ok = true;
+        for (uint32_t pos = have; ok && pos < stream;) {  // in contiguous pieces of the ring
+          const uint32_t off = pos % kHist;
+          const uint32_t len = std::min<uint32_t>(stream - pos, kHist - off);
+          ok = f.write(hist + off, len) == len;
+          pos += len;
+        }
+        if (ok) {
+          Serial.printf("sdlog: recovered, rewrote %u B\n", unsigned(stream - have));
+          return true;
+        }
+        continue;
+      }
+      // more lost than the history holds: leave a gap, but a clean one
+      // (terminate the half-written line so it cannot merge with the next)
+      if (f.write(reinterpret_cast<const uint8_t*>("\n"), 1) == 1) {
+        g_gaps++;
+        stream = f.size();
+        return true;
+      }
+    }
+    return false;
+  };
+  auto put = [&](const uint8_t* d, size_t len) {
+    remember(d, len);
+    stream += len;
+    g_bytes = stream;
     size_t w;
-    { Lock l; w = f.write(reinterpret_cast<uint8_t*>(buf), n); }
-    if (w != n) g_err = true;
-    g_bytes += uint32_t(w);
+    { Lock l; w = f.write(d, len); }
+    if (w == len) return;
+    Serial.printf("sdlog: write %u/%u at %u B, %u s\n", unsigned(w), unsigned(len),
+                  unsigned(stream), unsigned((millis() - g_rec_t0_ms) / 1000));
+    if (recover()) {
+      ++g_retries;
+    } else {
+      snprintf(g_errmsg, sizeof g_errmsg, "write failed at %u KB, %u s",
+               unsigned(stream / 1024), unsigned((millis() - g_rec_t0_ms) / 1000));
+      g_err = true;
+    }
+  };
+  auto write_out = [&]() {
+    if (n && open) put(reinterpret_cast<uint8_t*>(buf), n);
     n = 0;
   };
   auto close_file = [&]() {
@@ -153,19 +224,21 @@ void sd_task(void*) {
         idx = ok ? scan(false) + 1 : 0;
         if (ok) {
           snprintf(g_recname, sizeof g_recname, "run_%03d.csv", idx);
-          char path[32];
           snprintf(path, sizeof path, "/%s", g_recname);
           f = SD.open(path, FILE_WRITE);
           ok = bool(f);
         }
       }
       g_err = !ok;
+      g_retries = 0;
+      snprintf(g_errmsg, sizeof g_errmsg, "%s", ok ? "" : "open failed");
       if (ok) {
         char hdr[160];
         const int hl = snprintf(hdr, sizeof hdr, "t_us,gx,gy,gz,ax,ay,az\n%s%s", g_note,
                                 g_note[0] ? "\n" : "");
-        { Lock l; f.write(reinterpret_cast<const uint8_t*>(hdr), hl); }
-        g_bytes = hl;
+        stream = 0;
+        g_gaps = 0;
+        put(reinterpret_cast<const uint8_t*>(hdr), hl);
         g_ring.clear();
         t0 = -1;
         open = true;
@@ -196,7 +269,7 @@ void sd_task(void*) {
         close_file();
       } else if (millis() - last_flush >= kFlushMs) {
         write_out();
-        { Lock l; f.flush(); }
+        if (open && !g_err) { Lock l; f.flush(); }
         last_flush = millis();
       }
     }
@@ -241,6 +314,9 @@ uint32_t rec_bytes() { return g_bytes; }
 uint32_t rec_seconds() { return (g_rec_t_ms - g_rec_t0_ms) / 1000; }
 size_t rec_dropped() { return g_ring.dropped(); }
 bool rec_error() { return g_err; }
+uint32_t rec_retries() { return g_retries; }
+uint32_t rec_gaps() { return g_gaps; }
+const char* rec_error_text() { return g_errmsg; }
 int64_t free_bytes() {
   const int64_t f = g_free;
   return f < 0 ? -1 : f - int64_t(g_rec ? g_bytes.load() : 0);
@@ -282,8 +358,9 @@ static bool parse_line(char* line, tracking::Sample& s) {
   for (int i = 0; i < 6; i++) {
     char* p = e + 1;
     v[i] = strtof(p, &e);
-    if (e == p) return false;
+    if (e == p || (i < 5 && *e != ',')) return false;
   }
+  if (*e != 0 && *e != '\r') return false;  // a line merged with a half-written one
   s.t_us = t;
   s.gx = v[0]; s.gy = v[1]; s.gz = v[2];
   s.ax = v[3]; s.ay = v[4]; s.az = v[5];
