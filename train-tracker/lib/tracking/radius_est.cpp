@@ -47,6 +47,12 @@ void RadiusEstimator::finish() {
   n_ = 0;
 }
 
+void RadiusEstimator::split() {
+  if (prev_curve_ == 0) return;
+  finish();
+  curve_t0_ = last_t_;
+}
+
 void RadiusEstimator::update(const Sample& s, const float* up, bool stationary, int curve,
                              float rate_dps) {
   float dt = 0.005f;

@@ -53,6 +53,9 @@ class RadiusEstimator {
   // up: unit vector of gravity ("up") in the device frame, null until known.
   // curve: 0 straight, +1 left, -1 right (the segmenter's state after this sample).
   void update(const Sample& s, const float* up, bool stationary, int curve, float rate_dps);
+  // The segmenter split the running curve in two (same direction): close the
+  // fit so far as one curve and start the next. Call before update().
+  void split();
 
   // Result of the curve that ended most recently (on this or an earlier sample).
   float last_cm() const { return last_cm_; }

@@ -69,6 +69,8 @@ void Segmenter::end_curve(int64_t t_end) {
   confirmed_ = false;
   angle_ = hold_angle_ = ramp_angle_ = 0;
   below_ = false;
+  peak_ = 0;
+  in_valley_ = false;
 }
 
 void Segmenter::update(int64_t t_us, float rate) {
@@ -139,6 +141,33 @@ void Segmenter::update(int64_t t_us, float rate) {
     below_ = false;
     angle_ += hold_angle_ + d;
     hold_angle_ = 0;
+  }
+  if (state_ != SegType::STRAIGHT && confirmed_ && !opposite) {
+    peak_ = std::max(peak_, mag);
+    const float live = angle_ + hold_angle_;
+    if (mag < p_.valley_frac * peak_) {
+      if (!in_valley_ || mag < vmin_) {
+        in_valley_ = true;
+        vmin_ = mag;
+        vmin_t_ = t_us;
+        vmin_angle_ = live;
+      }
+    } else if (in_valley_ && mag > p_.valley_rise * peak_) {
+      in_valley_ = false;
+      if (std::fabs(vmin_angle_) >= p_.min_angle_deg) {
+        const SegType st = state_;
+        const float rest = live - vmin_angle_;
+        angle_ = vmin_angle_;
+        hold_angle_ = 0;
+        end_curve(vmin_t_);
+        state_ = st;
+        start_t_ = vmin_t_;
+        angle_ = rest;
+        confirmed_ = true;
+        peak_ = mag;
+        ++splits_;
+      }
+    }
   }
   if (state_ != SegType::STRAIGHT && !confirmed_ &&
       (t_us - start_t_) * 1e-6f >= p_.min_curve_s && std::fabs(angle_) >= p_.min_angle_deg) {
