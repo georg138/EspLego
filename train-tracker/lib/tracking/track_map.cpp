@@ -145,7 +145,10 @@ bool TrackMap::build(const LapFinder& f) {
           }
         }
       wide[j] = 2 * w > tags;
-      if (c->kink) continue;
+      if (c->kink) {  // a single piece by a switch: the R40 piece that straightens it
+        wide[j] = false;
+        continue;
+      }
       if (n >= 2) {  // one reading may be an outlier (e.g. before the axis is learned)
         mean[j] = s / n;
         sorted.push_back(mean[j]);
@@ -186,7 +189,6 @@ bool TrackMap::build(const LapFinder& f) {
   const float lean = lean_n ? static_cast<float>(lean_sum / lean_n) : 1.0f;
   std::vector<float> v(p, 0.0f);
   for (int j = 0; j < p; j++) {
-    const LapFinder::Curve* c = f.lap_curve(j);
     const float r = wide[j] ? p_.r56_cm : p_.r40_cm;
     float sum = 0;
     int n = 0;

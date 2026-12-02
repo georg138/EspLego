@@ -615,6 +615,14 @@ void test_map_of_recorded_layouts() {
 
 // ---------------- geometric car simulation ----------------
 
+// The simulated train keeps its speed on straights (CarSim), the real one is
+// ~12 % faster there, which the map expects: switch that off for the sim.
+static void sim_pipeline(Pipeline& p) {
+  TrackMap::Params mp;
+  mp.straight_speed_factor = 1.0f;
+  p.map.set_params(mp);
+}
+
 static void kink_means(const std::deque<Segment>& v, float* l, float* r) {
   float sl = 0, sr = 0;
   int nl = 0, nr = 0;
@@ -647,6 +655,7 @@ void test_carsim_matches_recorded_switch() {
     float rl, rr;
     kink_means(d, &rl, &rr);
     Pipeline p;
+    sim_pipeline(p);
     CarSim c;
     c.ride(p, layout_18_19(run == 19, 3));
     float sl, sr;
@@ -659,13 +668,15 @@ void test_carsim_matches_recorded_switch() {
   }
 }
 
-// The figure 8 from the photo: two switches joined at their points in the
-// middle; the upper loop runs through both diverging routes, the lower one
-// through both straight routes. Laps start at the junction heading right.
+// The figure 8 of run 22, as counted on the track: two switches joined at
+// their points in the middle; the upper loop runs through both diverging
+// routes (each followed / preceded by an R40 piece straightening it), the
+// lower one through both straight routes. Laps start at the junction
+// heading right. (These counts close exactly with the switches' S-bends.)
 static TrackPath fig8_upper() {
   TrackPath t;
-  t.switch_facing(1).straight(3).r40(3).straight(4).r40(4).straight(8).r40(4).straight(4).r40(3)
-      .straight(3).switch_trailing(1);
+  t.switch_facing(1).r40(-1).straight(1).r40(4).straight(2).r40(4).straight(7).r56(8)
+      .r40(-1).switch_trailing(1);
   return t;
 }
 static TrackPath fig8_lower() {
@@ -689,11 +700,12 @@ void test_figure8_upper_loop() {
   for (int i = 0; i < 5; i++) t.then(fig8_upper());
   t.switch_facing(1).straight(3);  // finish the junction
   Pipeline p;
+  sim_pipeline(p);
   CarSim c;
   c.ride(p, t);
   TEST_ASSERT_TRUE(p.lapfind.found());
   TEST_ASSERT_EQUAL_INT(1, p.lapfind.turns());
-  TEST_ASSERT_EQUAL_INT(5, p.lapfind.period());
+  TEST_ASSERT_EQUAL_INT(6, p.lapfind.period());  // L4 L8 R1k L3 R1k L4, as run 22
   TEST_ASSERT_TRUE(p.map.valid());
   TEST_ASSERT_EQUAL_INT(16, map_turn_pieces(p.map));
   char msg[64];
@@ -706,6 +718,7 @@ void test_figure8_lower_loop() {
   for (int i = 0; i < 5; i++) t.then(fig8_lower());
   t.straight(3);
   Pipeline p;
+  sim_pipeline(p);
   CarSim c;
   c.ride(p, t);
   TEST_ASSERT_TRUE(p.lapfind.found());
@@ -724,11 +737,12 @@ void test_figure8_alternating() {
   for (int i = 0; i < 4; i++) t.then(fig8_upper()).then(fig8_lower());
   t.straight(3);
   Pipeline p;
+  sim_pipeline(p);
   CarSim c;
   c.ride(p, t);
   TEST_ASSERT_TRUE(p.lapfind.found());
   TEST_ASSERT_EQUAL_INT(0, p.lapfind.turns());
-  TEST_ASSERT_EQUAL_INT(8, p.lapfind.period());
+  TEST_ASSERT_EQUAL_INT(9, p.lapfind.period());  // as run 22
   TEST_ASSERT_TRUE(p.map.valid());
   TEST_ASSERT_EQUAL_INT(0, map_turn_pieces(p.map));
   char msg[64];
@@ -839,6 +853,7 @@ void test_layout_combines_simulated_figure8() {
   for (int i = 0; i < 4; i++) t.then(fig8_upper()).then(fig8_lower());
   t.straight(3);
   Pipeline p;
+  sim_pipeline(p);
   CarSim c;
   c.ride(p, t);
   TEST_ASSERT_EQUAL_INT(3, int(p.layout.routes().size()));
@@ -885,6 +900,7 @@ void test_locate_on_known_routes() {
   for (const char* q = irregular; *q; q++) t.then(*q == 'U' ? fig8_upper() : fig8_lower());
   t.straight(3);
   Pipeline p;
+  sim_pipeline(p);
   CarSim c;
   // count curve ends in the irregular part (after the learning laps)
   int curves = 0, located = 0, lap_found = 0, seen = 0;
@@ -904,6 +920,82 @@ void test_locate_on_known_routes() {
   TEST_ASSERT_TRUE_MESSAGE(curves > 40, msg);
   TEST_ASSERT_TRUE_MESSAGE(located >= curves - 3, msg);
   TEST_ASSERT_TRUE_MESSAGE(lap_found < curves / 2, msg);  // the lap finder alone would be lost
+}
+
+// ---------------- track graph ----------------
+
+static int run_straight_pieces(const TrackGraph::Run& r) {
+  float s = 0;
+  for (const auto& p : r.pieces)
+    if (p.turn_deg == 0) s += p.len_cm;
+  return int(std::lround(s / 12.8f));
+}
+
+// Run 22's figure 8 as a graph: two switches joined points to points, the
+// upper loop between their diverging exits, the lower loop between their
+// straight exits; every switch end connected, every run ending at its switch.
+void test_graph_of_run_022() {
+  Pipeline p;
+  std::vector<Segment> v;
+  replay_into(p, "run_022.csv", &v);
+  const TrackGraph& G = p.layout.graph();
+  TEST_ASSERT_EQUAL_INT(2, int(G.switches().size()));
+  TEST_ASSERT_EQUAL_INT(-G.switches()[0].side, G.switches()[1].side);
+  TEST_ASSERT_TRUE(std::hypot(G.switches()[0].x - G.switches()[1].x,
+                              G.switches()[0].y - G.switches()[1].y) < 1.0f);
+  TEST_ASSERT_EQUAL_INT(0, G.unexplored());
+  int upper = 0, lower = 0, joint = 0;
+  for (const auto& r : G.runs()) {
+    TEST_ASSERT_FALSE(r.loop);
+    TEST_ASSERT_TRUE(r.closure_cm < 2.0f);
+    if (r.pieces.empty()) ++joint;
+    else if (r.pa == 2 && r.pb == 2) upper = run_straight_pieces(r);
+    else if (r.pa == 1 && r.pb == 1) lower = run_straight_pieces(r);
+  }
+  TEST_ASSERT_EQUAL_INT(1, joint);
+  TEST_ASSERT_EQUAL_INT(10, upper);  // 1 + 2 + 7 + 0 as counted (drawn 0 + 2 + 7 + 1)
+  TEST_ASSERT_EQUAL_INT(4, lower);   // its top is the two switches' straight routes
+}
+
+// The switching lap alone drives every piece: the same graph.
+void test_graph_from_switching_lap_only() {
+  TrackPath t;
+  for (int i = 0; i < 5; i++) t.then(fig8_upper()).then(fig8_lower());
+  t.straight(3);
+  Pipeline p;
+  sim_pipeline(p);
+  CarSim c;
+  c.ride(p, t);
+  TEST_ASSERT_EQUAL_INT(1, int(p.layout.routes().size()));
+  const TrackGraph& G = p.layout.graph();
+  TEST_ASSERT_EQUAL_INT(2, int(G.switches().size()));
+  TEST_ASSERT_EQUAL_INT(3, int(G.runs().size()));
+  TEST_ASSERT_EQUAL_INT(0, G.unexplored());
+  for (const auto& r : G.runs()) TEST_ASSERT_TRUE(r.closure_cm < 2.0f);
+}
+
+// One switch only ever driven through its diverging route (run 19): its
+// straight exit is unexplored; a plain loop (run 16) is one loop run.
+void test_graph_single_routes() {
+  {
+    Pipeline p;
+    std::vector<Segment> v;
+    replay_into(p, "run_019.csv", &v);
+    const TrackGraph& G = p.layout.graph();
+    TEST_ASSERT_EQUAL_INT(1, int(G.switches().size()));
+    TEST_ASSERT_EQUAL_INT(1, int(G.runs().size()));
+    TEST_ASSERT_EQUAL_INT(1, G.unexplored());
+    TEST_ASSERT_FALSE(G.connected(0, 1));
+  }
+  {
+    Pipeline p;
+    std::vector<Segment> v;
+    replay_into(p, "run_016.csv", &v);
+    const TrackGraph& G = p.layout.graph();
+    TEST_ASSERT_EQUAL_INT(0, int(G.switches().size()));
+    TEST_ASSERT_EQUAL_INT(1, int(G.runs().size()));
+    TEST_ASSERT_TRUE(G.runs()[0].loop);
+  }
 }
 
 int main() {
@@ -948,5 +1040,8 @@ int main() {
   RUN_TEST(test_layout_combines_run_022);
   RUN_TEST(test_layout_combines_simulated_figure8);
   RUN_TEST(test_locate_on_known_routes);
+  RUN_TEST(test_graph_of_run_022);
+  RUN_TEST(test_graph_from_switching_lap_only);
+  RUN_TEST(test_graph_single_routes);
   return UNITY_END();
 }

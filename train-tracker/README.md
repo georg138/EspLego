@@ -101,7 +101,8 @@ gets a blinking red frame.
   rounding, kink flag, R40 vs R56), `lap_stats` (per-lap sequence, heading error,
   kink counts), `lap_finder` (the repeating lap in the curve sequence, see
   below), `track_map` (that lap as track pieces for MAP), `track_layout` (every lap
-  found, combined into one layout where they share curves), `pipeline` (the chain of them, used for live **and** replay),
+  found, combined into one layout where they share curves), `track_graph` (that
+  layout as switches and the runs of track between them), `pipeline` (the chain of them, used for live **and** replay),
   `spsc_ring`. Unit-tested on the host with simulated ovals, the recorded
   runs, and a geometric car simulation (`test/test_tracking/car_sim.h`: track
   pieces, a car with two bogies 12 cm apart, the gyro reading the body's
@@ -272,6 +273,23 @@ loop of two equal R8 halves); otherwise it is unknown. A switch shows within
 a curve or two (both diverging ~59 deg, one ~30, straight through nothing),
 so the train is on the right route again right after a junction instead of
 two laps later.
+The track graph: the layout as switches and runs of track between their
+ends. Every switch a route drives through its diverging route is a switch
+(points end, axis, side); seen in several routes, merged by place; two whose
+points ends are close with opposite axes are joined points to points (the
+figure 8's junction). Each route is cut wherever it passes a switch: through
+its diverging route, or straight through (found by geometry: it passes the
+points end in line with the axis, outside any S-bend, cut where its straight
+track ends if the route's straights came out short). The pieces between two
+cuts are a run; a run seen in several routes is kept once with its straights
+averaged, then fitted (least squares, whole pieces) so it ends exactly at the
+switch end it leads to. A route passing no switch is a loop of its own.
+Switch ends never left by a route are drawn as grey stubs. Run 22 gives 2
+switches points to points, the upper loop between their diverging exits,
+the lower loop (R180, 4, R180) between their straight exits, every end
+connected and every run closing to 0 cm; the switching lap alone gives the
+same. MAP draws the graph: each piece once, each switch with both its
+routes and a dot on its points end.
 The train's place: which curve of the lap comes next, how far into the
 current curve, or how far along the straight at the measured speed.
 

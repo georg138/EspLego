@@ -428,7 +428,9 @@ void draw_map() {
   // being driven is one of them (and there is more than one), else this lap.
   const TrackLayout& L = g_pipe.layout;
   const int cur = loc >= 0 ? loc : L.find(M);
-  const bool combined = cur >= 0 && L.routes()[cur].placed && L.placed_count() > 1;
+  // the layout (graph) when there is more than one route or a switch
+  const bool combined = cur >= 0 && L.routes()[cur].placed &&
+                        (L.placed_count() > 1 || !L.graph().switches().empty());
   // drawn alone: the located route's map, else this lap's
   const TrackMap& alone = loc >= 0 ? L.routes()[loc].map : M;
   // point of element i of a route's map (or this lap's, r < 0), display frame
@@ -476,10 +478,18 @@ void draw_map() {
     }
   };
   if (combined) {
-    // the merged layout: each piece of track once, branches at the switches
-    static const uint16_t kKind[] = {WHITE, CYAN, ORANGE, YELLOW};
-    for (const auto& l : L.merged())
+    // the track graph: each piece once, switches with both their routes,
+    // stubs (grey) for switch exits never driven; the merged routes if no
+    // graph could be built
+    static const uint16_t kKind[] = {WHITE, CYAN, ORANGE, YELLOW, GREY};
+    const auto& lines = L.graph_lines().empty() ? L.merged() : L.graph_lines();
+    for (const auto& l : lines)
       cv.drawWideLine(sx(l.x0), sy(l.y0), sx(l.x1), sy(l.y1), 2, kKind[l.kind]);
+    for (const auto& w : L.graph().switches()) {  // a dot on each switch's points end
+      float dx, dy, dh;
+      L.layout_to_display(w.x, w.y, 0, &dx, &dy, &dh);
+      cv.fillCircle(sx(dx), sy(dy), 3, YELLOW);
+    }
   } else {
     draw_route(-1, alone);
   }

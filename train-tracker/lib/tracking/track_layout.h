@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "track_graph.h"
 #include "track_map.h"
 
 namespace tracking {
@@ -33,7 +34,7 @@ class TrackLayout {
   };
   // The merged layout, display frame: each piece of track once, branches
   // where a route leaves the others (at its switches).
-  enum Kind : uint8_t { STRAIGHT, R40, R56, SWITCH };
+  enum Kind : uint8_t { STRAIGHT, R40, R56, SWITCH, STUB };
   struct Line {
     float x0, y0, x1, y1;
     Kind kind;
@@ -56,9 +57,16 @@ class TrackLayout {
   int placed_count() const;
   // The route with this map's sequence, -1 if none.
   int find(const TrackMap& m) const;
+  // Point of the layout frame in the display frame.
+  void layout_to_display(float x, float y, float hdg, float* dx, float* dy, float* dhdg) const;
   // Point of route r's map (its own frame) in the display frame.
   void to_display(int r, float x, float y, float hdg, float* dx, float* dy, float* dhdg) const;
   const std::vector<Line>& merged() const { return merged_; }
+  // The layout as switches and runs between them (layout frame), and its
+  // lines in the display frame: every piece once, switches with both routes,
+  // stubs for switch ends never driven.
+  const TrackGraph& graph() const { return graph_; }
+  const std::vector<Line>& graph_lines() const { return graph_lines_; }
   float min_x() const { return min_x_; }
   float min_y() const { return min_y_; }
   float max_x() const { return max_x_; }
@@ -85,6 +93,8 @@ class TrackLayout {
   float rot_ = 0;         // display rotation (rad)
   float min_x_ = 0, min_y_ = 0, max_x_ = 0, max_y_ = 0;
   std::vector<Line> merged_;
+  TrackGraph graph_;
+  std::vector<Line> graph_lines_;
 };
 
 }  // namespace tracking

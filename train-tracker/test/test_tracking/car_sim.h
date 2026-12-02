@@ -50,7 +50,11 @@ struct TrackPath {
 struct CarSim {
   Sim sim;
   double wheelbase_cm = 12.0;
-  double speed_cms = 47.0;
+  double speed_cms = 47.0;     // in curves
+  // On straights the real train is faster (curves brake it), the tracker
+  // expects 1.12 (TrackMap::Params::straight_speed_factor). The simulated
+  // train keeps its speed; tests set the tracker to match (sim_pipeline()).
+  double straight_speed_factor = 1.0;
   double step_cm = 0.1;
 
   // Park (calibration), then drive the whole path once at constant speed.
@@ -61,14 +65,17 @@ struct CarSim {
       double x, y;
     };
     std::vector<Pose> pts;
+    std::vector<bool> straight;  // per point
     double x = 0, y = 0, h = 0;
     pts.push_back({x, y});
+    straight.push_back(true);
     for (const auto& s : path.segs)
       for (double d = 0; d < s.len_cm; d += step_cm) {
         h += s.curv * step_cm;
         x += std::cos(h) * step_cm;
         y += std::sin(h) * step_cm;
         pts.push_back({x, y});
+        straight.push_back(s.curv == 0);
       }
     auto at = [&](double s) {  // interpolated: a jittery rate biases the steady-rate fit
       const double u = std::max(0.0, std::min(double(pts.size() - 1), s / step_cm));
@@ -94,7 +101,8 @@ struct CarSim {
       p.feed(sim.make(float(d / TrackPath::kDeg / dt), true));
       if (each) each(p);
       sim.t_us += int64_t(1e6 * dt);
-      s += speed_cms * dt;
+      const size_t si = std::min(straight.size() - 1, size_t(std::max(0.0, s / step_cm)));
+      s += speed_cms * (straight[si] ? straight_speed_factor : 1.0) * dt;
     }
   }
 };
