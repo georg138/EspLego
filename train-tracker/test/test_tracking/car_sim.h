@@ -10,6 +10,7 @@
 // 89.2 measured).
 #pragma once
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #include "sim.h"
@@ -53,7 +54,9 @@ struct CarSim {
   double step_cm = 0.1;
 
   // Park (calibration), then drive the whole path once at constant speed.
-  void ride(tracking::Pipeline& p, const TrackPath& path, float park_s = 3.0f) {
+  // `each`, if given, is called after every sample.
+  void ride(tracking::Pipeline& p, const TrackPath& path, float park_s = 3.0f,
+            const std::function<void(const tracking::Pipeline&)>& each = nullptr) {
     struct Pose {
       double x, y;
     };
@@ -89,6 +92,7 @@ struct CarSim {
       while (d < -3.14159265358979) d += 2 * 3.14159265358979;
       prev = hd;
       p.feed(sim.make(float(d / TrackPath::kDeg / dt), true));
+      if (each) each(p);
       sim.t_us += int64_t(1e6 * dt);
       s += speed_cms * dt;
     }

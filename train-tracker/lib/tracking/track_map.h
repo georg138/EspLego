@@ -41,6 +41,7 @@ class TrackMap {
     bool pair = false;
     bool trailing = false;  // a switch driven from its branch: S-bend reversed
     int pieces = 0;         // curve pieces or straight pieces
+    int seen_pieces = 0;    // curves: as the segmenter counted them (before the lap's correction)
     float turn_deg = 0;     // signed, curves only
     float len_cm = 0;
     float x = 0, y = 0, hdg_deg = 0;  // start
