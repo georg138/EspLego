@@ -417,14 +417,20 @@ void draw_map() {
     put(W / 2, 100, "drive the same lap twice", GREY, 1);
     return;
   }
-  snprintf(b, sizeof b, F.found() ? "MAP  x%d" : "MAP  off lap", F.repeats());
+  // The train: on the route the recent curves place it on (works right after
+  // a switch is thrown), else on the repeating lap.
+  const int loc = g_pipe.located_route();
+  if (F.found()) snprintf(b, sizeof b, "MAP  x%d", F.repeats());
+  else snprintf(b, sizeof b, loc >= 0 ? "MAP  on route" : "MAP  off lap");
   header(b);
 
   // What to draw: every placed route of the combined layout when the lap
   // being driven is one of them (and there is more than one), else this lap.
   const TrackLayout& L = g_pipe.layout;
-  const int cur = L.find(M);
+  const int cur = loc >= 0 ? loc : L.find(M);
   const bool combined = cur >= 0 && L.routes()[cur].placed && L.placed_count() > 1;
+  // drawn alone: the located route's map, else this lap's
+  const TrackMap& alone = loc >= 0 ? L.routes()[loc].map : M;
   // point of element i of a route's map (or this lap's, r < 0), display frame
   auto pt = [&](int r, const TrackMap& m, int i, float t, float* x, float* y, float* h) {
     float mx, my, mh;
@@ -432,8 +438,8 @@ void draw_map() {
     if (r >= 0) L.to_display(r, mx, my, mh, x, y, h);
     else *x = mx, *y = my, *h = mh;
   };
-  const float bx0 = combined ? L.min_x() : M.min_x(), bx1 = combined ? L.max_x() : M.max_x();
-  const float by0 = combined ? L.min_y() : M.min_y(), by1 = combined ? L.max_y() : M.max_y();
+  const float bx0 = combined ? L.min_x() : alone.min_x(), bx1 = combined ? L.max_x() : alone.max_x();
+  const float by0 = combined ? L.min_y() : alone.min_y(), by1 = combined ? L.max_y() : alone.max_y();
 
   // fit into the area between header and footer, same scale both ways
   constexpr int X0 = 8, Y0 = 44, X1 = W - 8, Y1 = NAV_Y - 22;
@@ -474,11 +480,13 @@ void draw_map() {
       if (r != cur && L.routes()[r].placed) draw_route(r, L.routes()[r].map);
     draw_route(cur, L.routes()[cur].map);  // the one being driven on top
   } else {
-    draw_route(-1, M);
+    draw_route(-1, alone);
   }
 
   float tx, ty, th;
-  if (F.found() && g_pipe.train_on_map(&tx, &ty, &th)) {
+  const bool on = loc >= 0 ? g_pipe.train_on_route(&tx, &ty, &th)
+                           : F.found() && g_pipe.train_on_map(&tx, &ty, &th);
+  if (on) {
     if (combined) L.to_display(cur, tx, ty, th, &tx, &ty, &th);
     const float r = th * 3.14159265f / 180.0f;
     const int x = sx(tx), y = sy(ty);
@@ -504,11 +512,11 @@ void draw_map() {
   }
   if (combined)
     snprintf(b, sizeof b, "%.2f x %.2f m  %d routes  lap %.1f m  gap %.0fcm", w / 100, h / 100,
-             L.placed_count(), M.length_cm() / 100, M.closure_cm());
+             L.placed_count(), alone.length_cm() / 100, alone.closure_cm());
   else
     snprintf(b, sizeof b, "%.2f x %.2f m  lap %.1f m  str %d  gap %.0fcm",
-             M.width_cm() / 100, M.height_cm() / 100, M.length_cm() / 100,
-             M.straight_pieces(), M.closure_cm());
+             alone.width_cm() / 100, alone.height_cm() / 100, alone.length_cm() / 100,
+             alone.straight_pieces(), alone.closure_cm());
   put(6, NAV_Y - 18, b, GREY);
 }
 

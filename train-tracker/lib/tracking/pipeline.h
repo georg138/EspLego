@@ -37,6 +37,11 @@ class Pipeline {
   // Where the train is on the map now; false while there is no map or the
   // current curve does not fit it.
   bool train_on_map(float* x, float* y, float* hdg_deg) const;
+  // Which known route (layout index) the train is on, from the curves driven
+  // most recently, even while no lap repeats (switches thrown); -1 if not
+  // known. Its position there, in that route map's frame.
+  int located_route() const { return loc_route_; }
+  bool train_on_route(float* x, float* y, float* hdg_deg) const;
   // Laps used so far to learn yaw.scale() (gyro scale correction).
   int scale_laps() const { return scale_laps_; }
 
@@ -56,6 +61,17 @@ class Pipeline {
   void pool_radius(Segment& s);
   void learn_scale();
   uint32_t lapfind_laps_ = 0;
+  void locate();
+  bool place_on(const TrackMap& m, int newest, float* x, float* y, float* hdg) const;
+  int loc_route_ = -1, loc_curve_ = -1;  // route, its curve the newest one matched
+  // The curves driven, newest last (the lap finder drops its own on a route
+  // change, just when they are needed here).
+  std::deque<LapFinder::Curve> recent_;
+  // Where the newest located curve ended (display frame). Among equally long
+  // matches (a loop of two R8 halves), the one whose previous curve ended
+  // there is where the train is: it cannot jump.
+  bool have_last_ = false;
+  float last_x_ = 0, last_y_ = 0;
   int scale_laps_ = 0;
   float split_cm_now_ = 0;   // current R40/R56 split of the measured radius (0 = params)
   float scale_ = 1.0f;       // measured / true radius, learned from two clusters

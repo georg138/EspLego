@@ -58,6 +58,7 @@ class LapFinder {
   // Position of the newest curve in the lap (0..period-1), -1 if no lap.
   int phase() const;
   const Curve* newest() const { return c_.empty() ? nullptr : &c_.back(); }
+  const std::deque<Curve>& history() const { return c_; }  // oldest first
   static bool same(const Curve& a, const Curve& b);
 
  private:

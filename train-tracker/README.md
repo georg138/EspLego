@@ -134,7 +134,9 @@ Six buttons along the bottom edge.
 - **MAP** the found lap laid out as track pieces (`lib/tracking/track_map`),
   or, once the lap being driven has been joined with others, the whole
   combined layout (`lib/tracking/track_layout`, footer "N routes"), the train
-  on the route it is on:
+  on the route it is on (header "x3" while a lap repeats, "on route" while
+  the recent curves place it on a known route, e.g. right after a switch was
+  thrown, "off lap" when neither):
   straights white, R40 cyan, R56 orange, switches yellow, drawn as the diverging
   route's R40 S-bend (36.87 deg out, 14.37 back, ending 26.2 cm along and
   10.4 cm sideways; a lone R40 piece also reads as a one-piece kink and
@@ -254,6 +256,16 @@ comes first, the lower loop waits, and the switching lap (sharing 5 curves
 with the upper loop and both half circles with the lower one) joins all three
 into one 1.9 x 1.8 m layout. The whole layout is turned so its diameter is
 horizontal.
+Following the train across switches: after every curve the last up to 24
+curves driven are matched against every known route (cyclic, backwards from
+the newest; the pipeline keeps them itself, the lap finder drops its own on
+a route change). The route and place with the longest match (at least 3) is
+where the train is. Equally long matches must be one place on shared track,
+or the one whose previous curve ended where the train was last placed (a
+loop of two equal R8 halves); otherwise it is unknown. A switch shows within
+a curve or two (both diverging ~59 deg, one ~30, straight through nothing),
+so the train is on the right route again right after a junction instead of
+two laps later.
 The train's place: which curve of the lap comes next, how far into the
 current curve, or how far along the straight at the measured speed.
 

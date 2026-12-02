@@ -80,8 +80,19 @@ void Pipeline::learn_scale() {
 
 bool Pipeline::train_on_map(float* x, float* y, float* hdg) const {
   if (!map.valid() || !lapfind.found()) return false;
-  const int p = lapfind.period();
-  const int ph = lapfind.phase();
+  return place_on(map, lapfind.phase(), x, y, hdg);
+}
+
+bool Pipeline::train_on_route(float* x, float* y, float* hdg) const {
+  if (loc_route_ < 0 || loc_route_ >= int(layout.routes().size())) return false;
+  return place_on(layout.routes()[loc_route_].map, loc_curve_, x, y, hdg);
+}
+
+// The train on map m, whose curve `ph` (lap order) was the newest one driven.
+bool Pipeline::place_on(const TrackMap& map, int ph, float* x, float* y, float* hdg) const {
+  int p = 0;
+  while (map.curve_elem(p) >= 0) ++p;
+  if (p == 0 || ph < 0) return false;
   const int next = (ph + 1) % p;
   const SegType st = seg.state();
   if (st != SegType::STRAIGHT) {
@@ -94,7 +105,7 @@ bool Pipeline::train_on_map(float* x, float* y, float* hdg) const {
   }
   // on the straight after the newest curve: distance from its speed
   const int se = map.straight_before(next);
-  const LapFinder::Curve* nw = lapfind.newest();
+  const LapFinder::Curve* nw = recent_.empty() ? nullptr : &recent_.back();
   if (se < 0 || map.elems()[se].len_cm <= 0 || !nw) {
     map.point_at(map.curve_elem(ph), 1.0f, x, y, hdg);
     return true;
@@ -103,6 +114,78 @@ bool Pipeline::train_on_map(float* x, float* y, float* hdg) const {
   const float d = (last_t_us_ - nw->t1_us) * 1e-6f * s.speed_cms;
   map.point_at(se, d / s.len_cm, x, y, hdg);
   return true;
+}
+
+// Match the curves driven most recently against every known route (cyclic,
+// backwards from the newest): the route and place with the longest match is
+// where the train is. A switch shows within a curve or two (both diverging
+// ~59 deg, one ~30, none), so after a route change the train is found again
+// long before that route repeats as a lap. Needs a match of at least
+// kMinMatch curves; equally long matches must be at the same place (routes
+// sharing track) or it stays unknown.
+void Pipeline::locate() {
+  constexpr int kMinMatch = 3, kMaxMatch = 24;
+  loc_route_ = loc_curve_ = -1;
+  const auto& H = recent_;
+  const int nh = int(H.size());
+  if (nh == 0) return;
+  auto same = [](const LapFinder::Curve& c, const TrackMap::Elem& e) {
+    return (c.type == SegType::CURVE_L) == (e.turn_deg > 0) && c.pieces == e.seen_pieces &&
+           c.kink == e.kink;
+  };
+  struct Cand {
+    int r, j;
+    float x, y;    // where its newest curve ends (display frame)
+    float px, py;  // where the curve before it ends
+  };
+  std::vector<Cand> cand;  // the longest matches
+  int best = 0;
+  const auto& R = layout.routes();
+  for (int r = 0; r < int(R.size()); r++) {
+    const TrackMap& m = R[r].map;
+    int p = 0;
+    while (m.curve_elem(p) >= 0) ++p;
+    for (int j = 0; j < p; j++) {
+      int k = 0;
+      while (k < nh && k < kMaxMatch &&
+             same(H[nh - 1 - k], m.elems()[m.curve_elem(((j - k) % p + p) % p)]))
+        ++k;
+      if (k < kMinMatch || k < best) continue;
+      if (k > best) cand.clear();
+      best = k;
+      // where it and the curve before it end, in the display frame (placed routes)
+      float x, y, h, dx = 0, dy = 0, px = 0, py = 0, dh;
+      if (R[r].placed) {
+        m.point_at(m.curve_elem(j), 1.0f, &x, &y, &h);
+        layout.to_display(r, x, y, h, &dx, &dy, &dh);
+        m.point_at(m.curve_elem((j - 1 + p) % p), 1.0f, &x, &y, &h);
+        layout.to_display(r, x, y, h, &px, &py, &dh);
+      }
+      cand.push_back({r, j, dx, dy, px, py});
+    }
+  }
+  const bool had_last = have_last_;
+  have_last_ = false;
+  if (cand.empty()) return;
+  // Several equally long matches: keep those whose previous curve ended where
+  // the train was last located; then they must all be one place on shared
+  // track.
+  if (cand.size() > 1 && had_last) {
+    std::vector<Cand> near;
+    for (const auto& c : cand)
+      if (R[c.r].placed && std::hypot(c.px - last_x_, c.py - last_y_) < 30.0f) near.push_back(c);
+    if (!near.empty()) cand = near;
+  }
+  for (const auto& c : cand)
+    if (cand.size() > 1 && (!R[c.r].placed || std::hypot(c.x - cand[0].x, c.y - cand[0].y) > 30.0f))
+      return;
+  loc_route_ = cand[0].r;
+  loc_curve_ = cand[0].j;
+  if (R[loc_route_].placed) {
+    last_x_ = cand[0].x;
+    last_y_ = cand[0].y;
+    have_last_ = true;
+  }
 }
 
 Radius Pipeline::live_radius(bool* certain) const {
@@ -123,6 +206,9 @@ void Pipeline::reset() {
   lapfind_laps_ = 0;
   map.clear();
   layout.clear();
+  loc_route_ = loc_curve_ = -1;
+  recent_.clear();
+  have_last_ = false;
   segments_.clear();
   seg_total_ = n_ = 0;
   last_t_us_ = 0;
@@ -166,6 +252,9 @@ void Pipeline::feed(const Sample& s) {
         learn_scale();
         if (map.build(lapfind)) layout.add(map, lapfind.laps());
       }
+      recent_.push_back(*lapfind.newest());
+      while (recent_.size() > 32) recent_.pop_front();
+      locate();
       // A curve off the lap keeps the old map (shown without the train) until
       // a new lap replaces it: stopping halfway through a curve must not lose it.
     }

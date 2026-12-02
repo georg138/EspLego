@@ -340,6 +340,7 @@ bool TrackMap::build(const LapFinder& f) {
     // its points (facing), that piece follows it.
     e.trailing = e.sw && cp->kink && opposite && !is_switch(jp);
     e.pieces = pieces[j];
+    e.seen_pieces = c->pieces;
     e.turn_deg = (c->type == SegType::CURVE_L ? 1 : -1) * pieces[j] * kPieceDeg;
     // a switch's branch nets one R40 piece but is an S-bend (see point_at)
     const float r = e.wide ? p_.r56_cm : p_.r40_cm;

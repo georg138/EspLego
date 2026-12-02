@@ -849,6 +849,39 @@ void test_layout_combines_simulated_figure8() {
   }
 }
 
+// Once all routes of the figure 8 are known, the train is found on them
+// right after every junction, also while the switch is thrown irregularly
+// and no lap repeats.
+void test_locate_on_known_routes() {
+  TrackPath t;
+  for (int i = 0; i < 4; i++) t.then(fig8_upper());
+  for (int i = 0; i < 4; i++) t.then(fig8_lower());
+  for (int i = 0; i < 4; i++) t.then(fig8_upper()).then(fig8_lower());
+  const char* irregular = "UUDUDDUUUDDDUDU";
+  for (const char* q = irregular; *q; q++) t.then(*q == 'U' ? fig8_upper() : fig8_lower());
+  t.straight(3);
+  Pipeline p;
+  CarSim c;
+  // count curve ends in the irregular part (after the learning laps)
+  int curves = 0, located = 0, lap_found = 0, seen = 0;
+  bool learning = true;
+  c.ride(p, t, 3.0f, [&](const Pipeline& q) {
+    if (learning && q.layout.placed_count() == 3 && !q.lapfind.found()) learning = false;
+    if (int(q.segment_count()) == seen) return;
+    seen = q.segment_count();
+    if (learning || q.segments().back().type == SegType::STRAIGHT) return;
+    ++curves;
+    located += q.located_route() >= 0;
+    lap_found += q.lapfind.found();
+  });
+  char msg[96];
+  snprintf(msg, sizeof msg, "located after %d of %d curves (lap found at %d)", located, curves,
+           lap_found);
+  TEST_ASSERT_TRUE_MESSAGE(curves > 40, msg);
+  TEST_ASSERT_TRUE_MESSAGE(located >= curves - 3, msg);
+  TEST_ASSERT_TRUE_MESSAGE(lap_found < curves / 2, msg);  // the lap finder alone would be lost
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -890,5 +923,6 @@ int main() {
   RUN_TEST(test_recorded_run_022_figure8);
   RUN_TEST(test_layout_combines_run_022);
   RUN_TEST(test_layout_combines_simulated_figure8);
+  RUN_TEST(test_locate_on_known_routes);
   return UNITY_END();
 }
