@@ -25,6 +25,18 @@ class TrackLayout {
     int min_shared = 2;           // curves in a row two routes must share
     float min_span_cm = 30.0f;    // their points must spread this far (a pose, not a point)
     float max_fit_cm = 15.0f;     // rms misfit above this: not the same track
+    // Merging: a later route's track within this of track already drawn, in
+    // the same direction (+-merge_deg, either way round), is the same track.
+    float merge_cm = 8.0f;
+    float merge_deg = 25.0f;
+    float merge_step_cm = 3.0f;
+  };
+  // The merged layout, display frame: each piece of track once, branches
+  // where a route leaves the others (at its switches).
+  enum Kind : uint8_t { STRAIGHT, R40, R56, SWITCH };
+  struct Line {
+    float x0, y0, x1, y1;
+    Kind kind;
   };
   struct Route {
     TrackMap map;
@@ -46,6 +58,7 @@ class TrackLayout {
   int find(const TrackMap& m) const;
   // Point of route r's map (its own frame) in the display frame.
   void to_display(int r, float x, float y, float hdg, float* dx, float* dy, float* dhdg) const;
+  const std::vector<Line>& merged() const { return merged_; }
   float min_x() const { return min_x_; }
   float min_y() const { return min_y_; }
   float max_x() const { return max_x_; }
@@ -64,12 +77,14 @@ class TrackLayout {
   bool place(Route& b, const Route& a);  // b onto placed a
   void place_all();
   void update_frame();
+  void merge();
 
   Params p_;
   std::vector<Route> r_;
   int ref_ = -1;          // the route whose frame is the layout frame
   float rot_ = 0;         // display rotation (rad)
   float min_x_ = 0, min_y_ = 0, max_x_ = 0, max_y_ = 0;
+  std::vector<Line> merged_;
 };
 
 }  // namespace tracking

@@ -476,9 +476,10 @@ void draw_map() {
     }
   };
   if (combined) {
-    for (int r = 0; r < int(L.routes().size()); r++)
-      if (r != cur && L.routes()[r].placed) draw_route(r, L.routes()[r].map);
-    draw_route(cur, L.routes()[cur].map);  // the one being driven on top
+    // the merged layout: each piece of track once, branches at the switches
+    static const uint16_t kKind[] = {WHITE, CYAN, ORANGE, YELLOW};
+    for (const auto& l : L.merged())
+      cv.drawWideLine(sx(l.x0), sy(l.y0), sx(l.x1), sy(l.y1), 2, kKind[l.kind]);
   } else {
     draw_route(-1, alone);
   }
