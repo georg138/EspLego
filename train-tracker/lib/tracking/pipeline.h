@@ -4,6 +4,7 @@
 
 #include "lap_finder.h"
 #include "lap_stats.h"
+#include "graph_locator.h"
 #include "track_layout.h"
 #include "track_map.h"
 #include "radius_est.h"
@@ -34,6 +35,7 @@ class Pipeline {
   LapFinder lapfind;
   TrackMap map;  // the last found lap laid out as pieces, rebuilt on every lap
   TrackLayout layout;  // every lap found so far, combined where they share curves
+  GraphLocator gloc;   // the train on the layout's track graph, by its heading
   // Where the train is on the map now; false while there is no map or the
   // current curve does not fit it.
   bool train_on_map(float* x, float* y, float* hdg_deg) const;
@@ -67,6 +69,7 @@ class Pipeline {
   // The curves driven, newest last (the lap finder drops its own on a route
   // change, just when they are needed here).
   std::deque<LapFinder::Curve> recent_;
+  float curve_speed_cms_ = 0;  // the train's speed in curves, from the last ones
   // Where the newest located curve ended (display frame). Among equally long
   // matches (a loop of two R8 halves), the one whose previous curve ended
   // there is where the train is: it cannot jump.

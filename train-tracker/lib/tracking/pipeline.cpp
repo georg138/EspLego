@@ -206,9 +206,11 @@ void Pipeline::reset() {
   lapfind_laps_ = 0;
   map.clear();
   layout.clear();
+  gloc.reset();
   loc_route_ = loc_curve_ = -1;
   recent_.clear();
   have_last_ = false;
+  curve_speed_cms_ = 0;
   segments_.clear();
   seg_total_ = n_ = 0;
   last_t_us_ = 0;
@@ -222,6 +224,7 @@ void Pipeline::reset() {
 }
 
 void Pipeline::feed(const Sample& s) {
+  const float dt = last_t_us_ ? std::min(0.1f, std::max(0.0f, (s.t_us - last_t_us_) * 1e-6f)) : 0.0f;
   last_t_us_ = s.t_us;
   if (n_++ == 0) bin_t0_ = s.t_us;
 
@@ -234,6 +237,7 @@ void Pipeline::feed(const Sample& s) {
   radius.update(s, yaw.up(), yaw.stationary(),
                 st == SegType::STRAIGHT ? 0 : (st == SegType::CURVE_L ? 1 : -1),
                 yaw.yaw_rate_raw_dps());
+  gloc.update(dt, yaw.heading_deg(), curve_speed_cms_, !yaw.stationary());
 
   Segment out;
   while (seg.pop(out)) {
@@ -250,9 +254,18 @@ void Pipeline::feed(const Sample& s) {
       if (lapfind.laps() != lapfind_laps_) {
         lapfind_laps_ = lapfind.laps();
         learn_scale();
-        if (map.build(lapfind)) layout.add(map, lapfind.laps());
+        if (map.build(lapfind)) {
+          layout.add(map, lapfind.laps());
+          gloc.set_graph(layout.graph());
+        }
       }
       recent_.push_back(*lapfind.newest());
+      // the train's speed in curves (steady turn rate x radius), for gloc
+      if (!out.kink && out.rate_steady_dps > 0) {
+        const float r = out.radius == Radius::R56 ? 44.8f : 32.0f;
+        const float v = out.rate_steady_dps * 3.14159265f / 180.0f * r;
+        curve_speed_cms_ = curve_speed_cms_ > 0 ? 0.5f * (curve_speed_cms_ + v) : v;
+      }
       while (recent_.size() > 32) recent_.pop_front();
       locate();
       // A curve off the lap keeps the old map (shown without the train) until

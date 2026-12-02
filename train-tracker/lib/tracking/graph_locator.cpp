@@ -1,0 +1,372 @@
+#include "graph_locator.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace tracking {
+namespace {
+constexpr float kRad = 3.14159265f / 180.0f;
+constexpr float kSwitchLen = 25.6f, kR40 = 32.0f;
+constexpr float kOut = 36.8699f, kBack = kOut - 22.5f;
+
+float wrap180(float a) {
+  a = std::fmod(a, 360.0f);
+  if (a > 180) a -= 360;
+  if (a <= -180) a += 360;
+  return a;
+}
+}  // namespace
+
+void GraphLocator::reset() {
+  seg_.clear();
+  hyp_.clear();
+  sure_ = false;
+  have_last_ = false;
+  need_seed_ = false;
+}
+
+void GraphLocator::set_graph(const TrackGraph& g) {
+  // where the hypotheses are now, to carry them over to the new graph
+  struct Old {
+    float x, y, h;  // travel heading
+    Hyp hyp;
+  };
+  std::vector<Old> old;
+  for (const Hyp& h : hyp_) {
+    float x, y, hd, k;
+    pose(seg_[h.seg], h.s, &x, &y, &hd, &k);
+    old.push_back({x, y, hd + (h.dir < 0 ? 180 : 0), h});
+  }
+  seg_.clear();
+  // sample a piece list from a pose every <= 1 cm
+  auto make = [&](float x, float y, float h, const std::vector<TrackGraph::Piece>& ps) {
+    Seg s;
+    float pos = 0;
+    s.x.push_back(x);
+    s.y.push_back(y);
+    s.h.push_back(h);
+    s.k.push_back(ps.empty() ? 0.0f : (ps[0].len_cm > 0 ? ps[0].turn_deg / ps[0].len_cm : 0.0f));
+    s.len = 0;
+    std::vector<float> sv(1, 0.0f);
+    for (const auto& p : ps) {
+      const int n = std::max(1, int(std::ceil(p.len_cm)));
+      const float dl = p.len_cm / n, dt = p.turn_deg / n;
+      const float k = p.len_cm > 0 ? p.turn_deg / p.len_cm : 0;
+      for (int i = 0; i < n; i++) {
+        if (dt == 0) {
+          x += std::cos(h * kRad) * dl;
+          y += std::sin(h * kRad) * dl;
+        } else {
+          const float sg = dt > 0 ? 1.0f : -1.0f, r = std::fabs(dl / (dt * kRad));
+          const float a0 = h * kRad, a1 = (h + dt) * kRad;
+          x += sg * r * (std::sin(a1) - std::sin(a0));
+          y -= sg * r * (std::cos(a1) - std::cos(a0));
+          h += dt;
+        }
+        pos += dl;
+        s.x.push_back(x);
+        s.y.push_back(y);
+        s.h.push_back(h);
+        s.k.push_back(k);
+        sv.push_back(pos);
+      }
+    }
+    s.len = pos;
+    // resample to whole cm so lookups are direct
+    Seg u = s;
+    if (pos > 0) {
+      const int n = int(std::ceil(pos)) + 1;
+      u.x.assign(n, 0);
+      u.y.assign(n, 0);
+      u.h.assign(n, 0);
+      u.k.assign(n, 0);
+      size_t j = 0;
+      for (int i = 0; i < n; i++) {
+        const float q = std::min(float(i), pos);
+        while (j + 1 < sv.size() - 1 && sv[j + 1] < q) ++j;
+        const float span = sv[j + 1] - sv[j];
+        const float f = span > 0 ? (q - sv[j]) / span : 0;
+        u.x[i] = s.x[j] + f * (s.x[j + 1] - s.x[j]);
+        u.y[i] = s.y[j] + f * (s.y[j + 1] - s.y[j]);
+        u.h[i] = s.h[j] + f * (s.h[j + 1] - s.h[j]);
+        u.k[i] = s.k[j + 1];
+      }
+    }
+    return u;
+  };
+  const auto& SW = g.switches();
+  for (int r = 0; r < int(g.runs().size()); r++) {
+    const auto& run = g.runs()[r];
+    float x = run.x0, y = run.y0, h = run.h0;
+    if (!run.loop) TrackGraph::port_pose(SW[run.a], run.pa, &x, &y, &h);
+    Seg s = make(x, y, h, run.pieces);
+    s.run = r;
+    s.loop = run.loop;
+    if (!run.loop) {
+      s.n0 = run.a * 3 + run.pa;
+      s.n1 = run.b * 3 + run.pb;
+    }
+    seg_.push_back(s);
+  }
+  for (int k = 0; k < int(SW.size()); k++) {
+    const auto& w = SW[k];
+    Seg st = make(w.x, w.y, w.th, {{kSwitchLen, 0, 0, TrackGraph::STRAIGHT}});
+    st.sw = k;
+    st.n0 = k * 3;
+    st.n1 = k * 3 + 1;
+    seg_.push_back(st);
+    Seg dv = make(w.x, w.y, w.th,
+                  {{kOut * kRad * kR40, w.side * kOut, kR40, TrackGraph::SWITCH},
+                   {kBack * kRad * kR40, -w.side * kBack, kR40, TrackGraph::SWITCH}});
+    dv.sw = k;
+    dv.n0 = k * 3;
+    dv.n1 = k * 3 + 2;
+    seg_.push_back(dv);
+  }
+  // Each hypothesis onto the nearest point of the new graph going its way
+  // (the graph is rebuilt after every lap, mostly unchanged): keeps what it
+  // learned (cost, offset, age).
+  hyp_.clear();
+  for (const Old& o : old) {
+    float best = 15.0f;
+    Hyp nh = o.hyp;
+    bool found = false;
+    for (int i = 0; i < int(seg_.size()); i++) {
+      const Seg& g = seg_[i];
+      for (int j = 0; j < int(g.x.size()); j++) {
+        const float d = std::hypot(g.x[j] - o.x, g.y[j] - o.y);
+        if (d >= best) continue;
+        for (int dir : {1, -1}) {
+          const float dh = wrap180(g.h[j] + (dir < 0 ? 180 : 0) - o.h);
+          if (std::fabs(dh) > 30) continue;
+          best = d;
+          nh.seg = i;
+          nh.dir = dir;
+          nh.s = std::min(float(j), g.len);
+          nh.offset = o.hyp.offset - dh;
+          found = true;
+        }
+      }
+    }
+    if (found) hyp_.push_back(nh);
+  }
+  prune();
+  need_seed_ = hyp_.empty() && !seg_.empty();
+  seed_near_ = have_last_;
+}
+
+void GraphLocator::pose(const Seg& g, float s, float* x, float* y, float* h, float* k) const {
+  const int n = int(g.x.size());
+  if (n == 1 || g.len <= 0) {
+    *x = g.x[0];
+    *y = g.y[0];
+    *h = g.h[0];
+    *k = 0;
+    return;
+  }
+  s = std::max(0.0f, std::min(g.len, s));
+  const int i = std::min(n - 2, int(s));
+  const float f = s - i;
+  *x = g.x[i] + f * (g.x[i + 1] - g.x[i]);
+  *y = g.y[i] + f * (g.y[i + 1] - g.y[i]);
+  *h = g.h[i] + f * (g.h[i + 1] - g.h[i]);
+  *k = g.k[i + 1];
+}
+
+void GraphLocator::next(int from, int node, std::vector<std::pair<int, int>>* out) const {
+  out->clear();
+  const int sw = node / 3, port = node % 3;
+  if (seg_[from].sw < 0) {
+    // from a run into the switch at `port`: from its points end on into either
+    // route, from an exit back through its route
+    for (int i = 0; i < int(seg_.size()); i++) {
+      const Seg& g = seg_[i];
+      if (g.sw != sw) continue;
+      if (port == 0) out->push_back({i, +1});
+      else if (g.n1 == node) out->push_back({i, -1});
+    }
+    return;
+  }
+  // out of a switch at `port`: onto the run attached there
+  for (int i = 0; i < int(seg_.size()); i++) {
+    const Seg& g = seg_[i];
+    if (g.sw >= 0 || g.loop || i == from) continue;
+    if (g.n0 == node) out->push_back({i, +1});
+    else if (g.n1 == node) out->push_back({i, -1});
+  }
+}
+
+void GraphLocator::seed(float heading, bool near_last, bool keep) {
+  if (!keep) hyp_.clear();
+  const size_t had = hyp_.size();
+  for (int pass = 0; pass < 2 && hyp_.size() == had; pass++) {
+    const bool near = near_last && pass == 0;
+    for (int i = 0; i < int(seg_.size()); i++) {
+      const Seg& g = seg_[i];
+      const int n = std::max(1, int(g.len / p_.seed_step_cm));
+      for (int j = 0; j <= n; j++) {
+        const float s = g.len * j / n;
+        float x, y, h, k;
+        pose(g, s, &x, &y, &h, &k);
+        for (int dir : {1, -1}) {
+          const float ht = h + (dir < 0 ? 180 : 0);
+          if (near && (std::hypot(x - last_x_, y - last_y_) > 50 ||
+                       std::fabs(wrap180(ht - last_h_)) > 40))
+            continue;
+          Hyp hp;
+          hp.seg = i;
+          hp.dir = dir;
+          hp.s = s;
+          hp.offset = wrap180(heading - ht);
+          hp.speed = p_.default_speed;
+          hyp_.push_back(hp);
+        }
+      }
+    }
+  }
+}
+
+void GraphLocator::update(float dt, float heading, float speed, bool moving) {
+  heading_ = heading;
+  if (seg_.empty()) return;
+  if (need_seed_ || hyp_.empty()) {
+    seed(heading, need_seed_ && seed_near_);
+    need_seed_ = false;
+  }
+  if (!moving || dt <= 0) return;
+
+  std::vector<Hyp> out;
+  std::vector<std::pair<int, int>> nx;
+  for (const Hyp& h0 : hyp_) {
+    Hyp h = h0;
+    float x, y, hm, k;
+    pose(seg_[h.seg], h.s, &x, &y, &hm, &k);
+    h.speed = speed > 0 ? speed : p_.default_speed;
+    const float v = std::fabs(k) > p_.curve_deg_cm ? h.speed : h.speed * p_.straight_factor;
+    // advance, splitting at switches
+    std::vector<Hyp> work(1, h);
+    float left = v * dt;
+    for (int guard = 0; guard < 6 && !work.empty(); guard++) {
+      std::vector<Hyp> again;
+      for (Hyp w : work) {
+        const Seg& g = seg_[w.seg];
+        const float ns = w.s + w.dir * left;
+        if (g.loop) {
+          w.s = std::fmod(ns + g.len, g.len);
+          out.push_back(w);
+          continue;
+        }
+        if (ns >= 0 && ns <= g.len) {
+          w.s = ns;
+          out.push_back(w);
+          continue;
+        }
+        const float over = w.dir > 0 ? ns - g.len : -ns;
+        next(w.seg, w.dir > 0 ? g.n1 : g.n0, &nx);
+        for (const auto& o : nx) {
+          const int si = o.first, d = o.second;
+          Hyp c = w;
+          c.seg = si;
+          c.dir = d;
+          c.s = d > 0 ? 0 : seg_[si].len;
+          again.push_back(c);
+        }
+        left = over;  // all continue by the same remaining distance
+      }
+      work.swap(again);
+    }
+    (void)x;
+    (void)y;
+  }
+  // compare headings
+  for (Hyp& h : out) {
+    const Seg& g = seg_[h.seg];
+    float x, y, hm, k;
+    pose(g, h.s, &x, &y, &hm, &k);
+    const float ht = hm + (h.dir < 0 ? 180 : 0);
+    const float e = wrap180(heading - (ht + h.offset));
+    if (std::fabs(k) > p_.curve_deg_cm) {
+      const float lim = p_.max_slide_cms * dt;
+      float ds = p_.pos_gain * dt * e / k;
+      ds = std::max(-lim, std::min(lim, ds));
+      h.s = g.loop ? std::fmod(h.s + ds + g.len, g.len) : std::max(0.0f, std::min(g.len, h.s + ds));
+    } else {
+      h.offset += p_.offset_gain * dt * e;
+    }
+    h.cost = h.cost * (1 - dt / p_.tau_s) + e * e * dt;
+    h.age += dt;
+  }
+  hyp_.swap(out);
+  prune();
+
+  // the best, and whether it stands out
+  sure_ = false;
+  if (hyp_.empty()) return;
+  const Hyp& b = hyp_[0];  // prune() sorts by cost
+  float bx, by, bh;
+  best(&bx, &by, &bh);
+  last_x_ = bx;
+  last_y_ = by;
+  last_h_ = bh;
+  have_last_ = true;
+  const float rms = std::sqrt(b.cost / p_.tau_s);
+  // all far off for a while: the train is elsewhere, look everywhere again
+  lost_for_ = rms > p_.lost_err_deg && b.age > p_.lost_s ? lost_for_ + dt : 0;
+  if (lost_for_ > p_.lost_s) {  // fresh ones everywhere, the old ones kept
+    lost_for_ = 0;
+    seed(heading, false, true);
+    return;
+  }
+  bool alone = true;
+  const float r2 = p_.sure_ratio * p_.sure_ratio;
+  for (size_t i = 1; i < hyp_.size() && alone; i++) {
+    if (hyp_[i].cost > r2 * b.cost + 0.1f) break;
+    float x, y, h, k;
+    pose(seg_[hyp_[i].seg], hyp_[i].s, &x, &y, &h, &k);
+    if (std::hypot(x - bx, y - by) > p_.apart_cm) alone = false;
+  }
+  sure_ = b.age > 2.0f && rms < p_.sure_err_deg && alone;
+}
+
+void GraphLocator::prune() {
+  std::sort(hyp_.begin(), hyp_.end(), [](const Hyp& a, const Hyp& b) { return a.cost < b.cost; });
+  // the same place twice: keep the better one
+  std::vector<Hyp> keep;
+  for (const Hyp& h : hyp_) {
+    bool dup = false;
+    for (const Hyp& k : keep)
+      if (k.seg == h.seg && k.dir == h.dir && std::fabs(k.s - h.s) < 4.0f) {
+        dup = true;
+        break;
+      }
+    if (!dup) keep.push_back(h);
+  }
+  // young ones (just seeded) still get a chance; of the rest the best few
+  std::vector<Hyp> out;
+  int old = 0;
+  for (const Hyp& h : keep) {
+    if (h.age < 1.5f) {
+      if (out.size() < 200) out.push_back(h);
+    } else if (old < p_.max_hyp) {
+      out.push_back(h);
+      ++old;
+    }
+  }
+  hyp_.swap(out);
+}
+
+bool GraphLocator::best(float* x, float* y, float* hdg) const {
+  if (hyp_.empty()) return false;
+  const Hyp& b = hyp_[0];
+  float k;
+  pose(seg_[b.seg], b.s, x, y, hdg, &k);
+  if (b.dir < 0) *hdg += 180;
+  return true;
+}
+
+int GraphLocator::best_run() const {
+  if (hyp_.empty()) return -1;
+  return seg_[hyp_[0].seg].run;
+}
+
+}  // namespace tracking

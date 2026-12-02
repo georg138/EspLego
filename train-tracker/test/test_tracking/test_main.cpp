@@ -998,6 +998,61 @@ void test_graph_single_routes() {
   }
 }
 
+// Following the train on the graph by its heading: learn the figure 8 from
+// the switching lap only, then drive the loops in any order, including the
+// upper loop alone (never driven as a lap while learning). Where it is sure,
+// the run it puts the train on must be the loop it is on.
+void test_graph_locator_follows_any_switching() {
+  auto len = [](const TrackPath& t) {
+    double s = 0;
+    for (const auto& g : t.segs) s += g.len_cm;
+    return s;
+  };
+  const TrackPath U = fig8_upper(), D = fig8_lower();
+  TrackPath t;
+  std::vector<char> lap;
+  std::vector<double> start;
+  double s0 = 0;
+  auto add = [&](const char* seq) {
+    for (const char* q = seq; *q; q++) {
+      lap.push_back(*q);
+      start.push_back(s0);
+      s0 += len(*q == 'U' ? U : D);
+      t.then(*q == 'U' ? U : D);
+    }
+  };
+  add("UDUDUDUD");
+  const double learned = s0;
+  add("UUUDDUDDDUUD");
+  t.straight(3);
+  Pipeline p;
+  sim_pipeline(p);
+  GraphLocator::Params gp;
+  gp.straight_factor = 1.0f;  // as sim_pipeline: the simulated train keeps its speed
+  p.gloc.set_params(gp);
+  CarSim c;
+  long n = 0, sure = 0, right = 0;
+  c.ride(p, t, 3.0f, [&](const Pipeline& q) {
+    if (c.s_now < learned) return;
+    size_t li = 0;
+    while (li + 1 < start.size() && start[li + 1] <= c.s_now) li++;
+    const double in = c.s_now - start[li], L = len(lap[li] == 'U' ? U : D);
+    if (in < 60 || in > L - 60) return;  // not at the junction
+    ++n;
+    if (!q.gloc.sure()) return;
+    ++sure;
+    const int r = q.gloc.best_run();
+    if (r >= 0) {
+      const auto& run = q.layout.graph().runs()[r];
+      right += lap[li] == 'U' ? run.pa == 2 : run.pa == 1;
+    }
+  });
+  char msg[96];
+  snprintf(msg, sizeof msg, "sure %ld of %ld, right %ld", sure, n, right);
+  TEST_ASSERT_TRUE_MESSAGE(sure > n * 7 / 10, msg);
+  TEST_ASSERT_TRUE_MESSAGE(right >= sure * 98 / 100, msg);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1043,5 +1098,6 @@ int main() {
   RUN_TEST(test_graph_of_run_022);
   RUN_TEST(test_graph_from_switching_lap_only);
   RUN_TEST(test_graph_single_routes);
+  RUN_TEST(test_graph_locator_follows_any_switching);
   return UNITY_END();
 }

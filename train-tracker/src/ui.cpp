@@ -420,8 +420,9 @@ void draw_map() {
   // The train: on the route the recent curves place it on (works right after
   // a switch is thrown), else on the repeating lap.
   const int loc = g_pipe.located_route();
+  const bool on_graph = g_pipe.gloc.sure();
   if (F.found()) snprintf(b, sizeof b, "MAP  x%d", F.repeats());
-  else snprintf(b, sizeof b, loc >= 0 ? "MAP  on route" : "MAP  off lap");
+  else snprintf(b, sizeof b, on_graph ? "MAP  on track" : loc >= 0 ? "MAP  on route" : "MAP  off lap");
   header(b);
 
   // What to draw: every placed route of the combined layout when the lap
@@ -494,11 +495,19 @@ void draw_map() {
     draw_route(-1, alone);
   }
 
+  // The train: on the track graph when that is sure (any switch setting),
+  // else on the route its recent curves match, else on the repeating lap.
   float tx, ty, th;
-  const bool on = loc >= 0 ? g_pipe.train_on_route(&tx, &ty, &th)
-                           : F.found() && g_pipe.train_on_map(&tx, &ty, &th);
+  bool on;
+  if (combined && on_graph && g_pipe.gloc.best(&tx, &ty, &th)) {
+    L.layout_to_display(tx, ty, th, &tx, &ty, &th);
+    on = true;
+  } else {
+    on = loc >= 0 ? g_pipe.train_on_route(&tx, &ty, &th)
+                  : F.found() && g_pipe.train_on_map(&tx, &ty, &th);
+    if (on && combined) L.to_display(cur, tx, ty, th, &tx, &ty, &th);
+  }
   if (on) {
-    if (combined) L.to_display(cur, tx, ty, th, &tx, &ty, &th);
     const float r = th * 3.14159265f / 180.0f;
     const int x = sx(tx), y = sy(ty);
     cv.drawWideLine(x, y, x + int(std::cos(r) * 14), y - int(std::sin(r) * 14), 2, RED);

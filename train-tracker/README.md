@@ -263,6 +263,25 @@ appears once (run 22: 7.3 m of the 15.1 m the three routes add up to), the
 lower loop whole, and the switch routes only as the branches they add. A
 switch's diverging route shares its points with the straight route; drawn
 first it would hide part of the straight track, hence the order.
+Following the train on the graph (`graph_locator`): a handful of hypotheses
+(segment of the graph, direction, position) advance with the train's speed
+(from the steady turn rate x radius of the curves driven, x1.12 on
+straights); at a switch's points end one splits into both routes, a switch
+end nobody drove ends it. Each compares the gyro heading with the track's
+heading where it is: in curves the difference moves it along the track (the
+heading fixes the position there, at most 1 m/s), on straights it slowly
+settles its own heading offset (gyro zero and drift; slow, or wrong places
+such as the other loop driven backwards fit too). Their squared heading
+error over ~3 s ranks them. Sure: the best under 15 deg rms and every
+hypothesis elsewhere worse by 1.4x (real runs: the right place 8-13 deg,
+the next one ~20). When the graph is rebuilt (after every lap) they are
+carried over to the nearest point of the new graph; when all are far off for
+2 s, fresh ones are seeded everywhere next to them. MAP puts the dot there
+when sure (header "on track"), for any setting of the switches, also
+combinations never driven as a lap. Simulated figure 8 learned from the
+switching lap only, then driven in any order: sure and right throughout.
+Run 22 replayed twice (the graph known in the second pass): sure 99 % of
+the time, on the right loop in every big curve.
 Following the train across switches: after every curve the last up to 24
 curves driven are matched against every known route (cyclic, backwards from
 the newest; the pipeline keeps them itself, the lap finder drops its own on
