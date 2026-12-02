@@ -12,6 +12,8 @@ constexpr float kRad = 3.14159265f / 180.0f;
 void TrackLayout::clear() {
   r_.clear();
   merged_.clear();
+  graph_.clear();
+  graph_lines_.clear();
   ref_ = -1;
   rot_ = 0;
   min_x_ = min_y_ = max_x_ = max_y_ = 0;
@@ -85,6 +87,16 @@ void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   place_all();
   update_frame();
   merge();
+  std::vector<TrackGraph::RouteView> views;
+  for (const auto& r : r_)
+    if (r.placed) views.push_back({&r.map, r.c, r.s, r.tx, r.ty});
+  graph_.build(views);
+  graph_lines_.clear();
+  const float c = std::cos(rot_), s = std::sin(rot_);
+  graph_.lines([&](float x0, float y0, float x1, float y1, TrackGraph::Kind k) {
+    graph_lines_.push_back({c * x0 - s * y0, s * x0 + c * y0, c * x1 - s * y1, s * x1 + c * y1,
+                            Kind(k)});
+  });
 }
 
 // Longest run of curves in a row that b shares with a (both cyclic); its
@@ -173,6 +185,14 @@ void TrackLayout::place_all() {
         }
     }
   }
+}
+
+void TrackLayout::layout_to_display(float x, float y, float hdg, float* dx, float* dy,
+                                    float* dhdg) const {
+  const float c = std::cos(rot_), s = std::sin(rot_);
+  *dx = c * x - s * y;
+  *dy = s * x + c * y;
+  *dhdg = hdg + rot_ / kRad;
 }
 
 void TrackLayout::to_display(int r, float x, float y, float hdg, float* dx, float* dy,
