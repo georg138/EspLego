@@ -99,15 +99,21 @@ gets a blinking red frame.
 - `lib/tracking/` pure C++17, no Arduino: `yaw_filter` (bias calibration while
   parked, smoothing, heading), `segmenter` (straight / left / right, 22.5 deg
   rounding, kink flag, R40 vs R56), `lap_stats` (per-lap sequence, heading error,
-  kink counts), `pipeline` (the chain of the three, used for live **and** replay),
-  `spsc_ring`. Unit-tested on the host with simulated ovals.
+  kink counts), `lap_finder` (the repeating lap in the curve sequence, see
+  below), `track_map` (that lap as track pieces for MAP), `track_layout` (every lap
+  found, combined into one layout where they share curves), `pipeline` (the chain of them, used for live **and** replay),
+  `spsc_ring`. Unit-tested on the host with simulated ovals, the recorded
+  runs, and a geometric car simulation (`test/test_tracking/car_sim.h`: track
+  pieces, a car with two bogies 12 cm apart, the gyro reading the body's
+  heading; it reproduces runs 18/19 through the switch to ~1 deg and covers
+  the figure 8 with two switches).
 - `src/imu_task` BMI270 sampling at 200 Hz in its own task; `src/sdlog` CSV
   recording and replay; `src/ui` the screens; `src/settings` NVS-stored thresholds; `src/net` Wi-Fi + OTA
   (ESP-NOW reporting to the controller comes here in phase 4).
 
 ## Screens
 
-Five buttons along the bottom edge.
+Six buttons along the bottom edge.
 
 - **LIVE** yaw-rate graph of the last 10 s with the curve enter/exit
   thresholds (red dashed), heading as a compass needle plus number, current
@@ -125,6 +131,20 @@ Five buttons along the bottom edge.
 - **LAP** lap mark button (or auto lap at 360 deg of heading; MODE button),
   sequence of the current and last lap, heading error, kinks detected vs
   expected (set expected with +/-), running totals and a GO / NO GO verdict.
+- **MAP** the found lap laid out as track pieces (`lib/tracking/track_map`),
+  or, once the lap being driven has been joined with others, the whole
+  combined layout (`lib/tracking/track_layout`, footer "N routes"), the train
+  on the route it is on:
+  straights white, R40 cyan, R56 orange, switches yellow, drawn as the diverging
+  route's R40 S-bend (36.87 deg out, 14.37 back, ending 26.2 cm along and
+  10.4 cm sideways; a lone R40 piece also reads as a one-piece kink and
+  stays cyan), dark dots at the piece joints, the train as a red
+  dot with its heading; a legend under the header. The drawing is turned so
+  the track's diameter (its two furthest-apart points) is horizontal. Footer: overall size
+  (width along the diameter x height across it), lap length,
+  straight pieces, and the gap left where the drawn lap does not quite meet
+  its start. "off lap" (no dot) when something else is driven; the old map
+  stays until a new lap is found.
 - **REC** start/stop recording to microSD (`run_NNN.csv`), SD status and free
   space, file picker, replay at 1x/4x/16x, RESET (clears heading, segments,
   laps), and +/- for curve enter / exit / min duration (stored in NVS, loaded at
@@ -163,7 +183,79 @@ regression tests replay `test/data/run_004.csv` and `run_006.csv` (the layout
 `run_018.csv` (90 deg R40, one straight piece, 90 deg R40, S, 180 deg R56, S,
 through a switch's diverging branch, an R40 piece straightening it, one
 straight piece) and `run_019.csv` (the straight piece before the straightening
-R40 instead), and check every curve.
+R40 instead), and check every curve. `run_022.csv` is the figure 8 (two loops
+joined by two switches point to point): upper loop only, lower loop only,
+then switching loops every lap; each phase's lap must be found and mapped.
+
+**Lap finder** (first step of phase 3): the shortest run of curves that
+repeats exactly (same direction, pieces and kink flag; not the R40/R56 tag,
+which flips between laps when only one radius is driven) and turns by a
+whole 360 deg is taken as the lap, once it has been driven twice in a row.
+Straights are left out, since short ones are often not seen. Anything else
+driven (switch thrown, track changed) drops it, and it is found again after two
+laps of the new route. The LAP screen's top line shows it in cyan, e.g.
+`x3 gyro-0.7% L4 L4 L8w L1k R1k` (laps in a row, gyro correction, the lap).
+Each found lap's measured angle (the BMI270 reads ~0.5-1 % high: 361-363 deg
+per lap) also corrects the gyro scale, within +-2 % per lap and +-3 % in
+total; it is relearned after every boot.
+
+The map: each curve is pieces x 22.5 deg of R40 (32 cm) or R56 (44.8 cm).
+R40 or R56 is decided per lap position from its accel radius averaged over
+the laps (two radii when the means have a gap of 15 % or more, else one,
+against 41.6 cm). The pieces must add up to 16 per turn of the lap; where
+they do not, the curve whose measured angle fits its count worst is
+corrected (a figure 8 driven through both switches' diverging routes turns
+45 deg there but reads ~61, the switches' small opposite bends being shorter
+than the car). A
+switch is drawn as its diverging route, an R40 S-bend (36.87 out, 14.37 back,
+22.5 net; per transponderings.blog). Which one-piece kink is a switch goes by
+its reading: the S-bend reads 29-30 deg (its 36.87 out, smeared by the car),
+a lone R40 piece 21-23.5; only an R40 piece running straight into a switch's
+back-bend reads ~30 too (run 18), and that one directly follows the switch.
+Both switches' diverging routes in a row (the figure 8's junction) read as
+one curve of ~59 deg, 3 pieces; the piece count corrects it to 45 deg and it
+is drawn as both S-bends (yellow). The gyro cannot tell a trailing switch
+from a facing one, but the order can: driven at its points, a switch is
+followed by the R40 piece that straightens its branch; driven from the
+branch, it comes right after that piece; trailing ones are drawn with the
+S-bend reversed. Run 22 confirms these shapes: the upper loop closes exactly
+with the counted pieces (as a plain 45 deg arc it would miss by 2-40 cm).
+A straight's length is its time x the train's speed x 1.12. The speed comes
+from the neighbouring curves, as the mean of two measurements: the steady
+part of the turn rate (|rate| weighted by rate^2, so the entry/exit ramps
+hardly count) x the piece's radius, and the centripetal acceleration / turn
+rate, corrected for the car's lean (the same factor the measured radius
+reads high by over the lap). The 1.12: the train is faster on straights than
+in the curves (they brake it), straights read ~12 % short (run 22: 78 cm for
+89.6, 41-44 for 51.2, 22 for 25.6). The time is not taken between the
+curves' start/end thresholds, which eat 0.2-0.3 s of every straight: the car
+smears a curve out symmetrically (it turns from when its front reaches the
+curve until its back leaves), so each curve's rate-weighted centre stays put
+and the straight runs between the curves' true ends, centre +- half the true
+duration: angle / steady rate, or for switches, the junction and lone R40
+pieces their path length / speed (a switch's S-bend is 28.6 cm for its net
+22.5 deg). A curve split at a valley gets exactly one straight piece before
+it. Where two curves turning opposite ways meet, a straight is offered too
+(the car spans one without a trace). Then the straights are changed as
+little as possible (least squares) so the lap closes, and rounded to whole
+16-stud pieces, trying up/down for each to close best. Next to R40 pieces
+and switches the timing is only good to ~+-0.8 piece, so two straights in the
+same direction can come out swapped (run 22's switching lap: 1 / 1 for 0 / 2;
+the totals are right). Runs 14-17 come out as 180 R56, 3, 90 R40, 2, 90 R40,
+3; run 22 as counted (upper 7 / 2, lower 4 / 4), all closing to 0 cm.
+Combining laps: every lap found (a route, up to 6) is kept by its curve
+sequence. A route is placed onto the routes already placed through the
+longest run of curves they share (same direction, pieces, kink flag; at
+least 2, their points spread over 30 cm): the start and end points of the
+matched curves give the best-fit rotation and shift (rms misfit at most 15
+cm, else it is not the same track). A route sharing nothing with them waits
+until one that links them is found. On run 22's figure 8 the upper loop
+comes first, the lower loop waits, and the switching lap (sharing 5 curves
+with the upper loop and both half circles with the lower one) joins all three
+into one 1.9 x 1.8 m layout. The whole layout is turned so its diameter is
+horizontal.
+The train's place: which curve of the lap comes next, how far into the
+current curve, or how far along the straight at the measured speed.
 
 Sequence notation: `S` straight, `L4` = left curve of 4 pieces (4 x 22.5 deg),
 `R1k` = right curve of 1 piece flagged as a possible switch kink, `w` suffix =

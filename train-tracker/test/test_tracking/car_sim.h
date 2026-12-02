@@ -1,0 +1,96 @@
+// Geometric car simulation for the host tests: a track built from LEGO pieces
+// (centre line), a car whose two bogies ride it `wheelbase_cm` apart, and the
+// device on the car body between them. The body's heading is the direction
+// from the rear to the front bogie, so a curve shorter than the car is
+// smeared out and small bends vanish, as on the real train. The yaw rate it
+// gives goes through Sim (bias, noise, centripetal accel) into the Pipeline.
+//
+// Calibrated against runs 18/19: with 12 cm it reproduces the switch, its R40
+// piece and the next curve to ~1 deg (30.1 / -29.6 / 88.8 vs 30.1 / -29.7 /
+// 89.2 measured).
+#pragma once
+#include <cmath>
+#include <vector>
+
+#include "sim.h"
+
+struct TrackPath {
+  struct Seg {
+    double len_cm, curv;  // curvature 1/cm, + = left
+  };
+  std::vector<Seg> segs;
+
+  TrackPath& straight(int pieces) {
+    if (pieces > 0) segs.push_back({12.8 * pieces, 0.0});
+    return *this;
+  }
+  TrackPath& arc(double deg, double r_cm) {
+    segs.push_back({std::fabs(deg) * kDeg * r_cm, (deg > 0 ? 1.0 : -1.0) / r_cm});
+    return *this;
+  }
+  TrackPath& r40(int pieces) { return arc(pieces * 22.5, 32.0); }   // - = right
+  TrackPath& r56(int pieces) { return arc(pieces * 22.5, 44.8); }
+  // A switch's diverging route entered at its points (facing): R40 S-bend,
+  // 36.87 deg out, 14.37 back, net 22.5 towards `sg` (+1 left).
+  TrackPath& switch_facing(int sg) { return arc(sg * 36.8699, 32.0).arc(-sg * 14.3699, 32.0); }
+  // The same route driven from its branch end (trailing): the S-bend in
+  // reverse, small bend first; net 22.5 towards `sg`.
+  TrackPath& switch_trailing(int sg) { return arc(-sg * 14.3699, 32.0).arc(sg * 36.8699, 32.0); }
+  // Its straight route: two straight pieces long (32 studs).
+  TrackPath& switch_straight() { return straight(2); }
+  TrackPath& then(const TrackPath& o) {
+    segs.insert(segs.end(), o.segs.begin(), o.segs.end());
+    return *this;
+  }
+
+  static constexpr double kDeg = 3.14159265358979 / 180.0;
+};
+
+struct CarSim {
+  Sim sim;
+  double wheelbase_cm = 12.0;
+  double speed_cms = 47.0;
+  double step_cm = 0.1;
+
+  // Park (calibration), then drive the whole path once at constant speed.
+  void ride(tracking::Pipeline& p, const TrackPath& path, float park_s = 3.0f) {
+    struct Pose {
+      double x, y;
+    };
+    std::vector<Pose> pts;
+    double x = 0, y = 0, h = 0;
+    pts.push_back({x, y});
+    for (const auto& s : path.segs)
+      for (double d = 0; d < s.len_cm; d += step_cm) {
+        h += s.curv * step_cm;
+        x += std::cos(h) * step_cm;
+        y += std::sin(h) * step_cm;
+        pts.push_back({x, y});
+      }
+    auto at = [&](double s) {  // interpolated: a jittery rate biases the steady-rate fit
+      const double u = std::max(0.0, std::min(double(pts.size() - 1), s / step_cm));
+      const size_t i = std::min(pts.size() - 2, size_t(u));
+      const double k = u - double(i);
+      return Pose{pts[i].x + k * (pts[i + 1].x - pts[i].x), pts[i].y + k * (pts[i + 1].y - pts[i].y)};
+    };
+    sim.speed_mps = float(speed_cms / 100.0);
+    sim.run(p, park_s, 0, false);
+    const double total = (pts.size() - 1) * step_cm;
+    const double dt = 1.0 / sim.rate_hz;
+    double s = wheelbase_cm / 2, prev = 0;
+    bool first = true;
+    while (s < total - wheelbase_cm / 2) {
+      const Pose f = at(s + wheelbase_cm / 2), r = at(s - wheelbase_cm / 2);
+      const double hd = std::atan2(f.y - r.y, f.x - r.x);
+      if (first) prev = hd;
+      first = false;
+      double d = hd - prev;
+      while (d > 3.14159265358979) d -= 2 * 3.14159265358979;
+      while (d < -3.14159265358979) d += 2 * 3.14159265358979;
+      prev = hd;
+      p.feed(sim.make(float(d / TrackPath::kDeg / dt), true));
+      sim.t_us += int64_t(1e6 * dt);
+      s += speed_cms * dt;
+    }
+  }
+};

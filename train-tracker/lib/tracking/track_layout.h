@@ -1,0 +1,75 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "track_map.h"
+
+namespace tracking {
+
+// Every lap (route) found so far, combined into one layout. A route is
+// placed onto the already placed ones through the longest run of curves they
+// share (same direction, pieces, kink flag): the matched curves' start and
+// end points give a best-fit rotation + shift. A route sharing nothing with
+// them waits until one that links them turns up. On the figure 8, the upper
+// loop and the switching lap share five curves, the lower loop and the
+// switching lap both half circles, so after all three are driven they form
+// one picture.
+//
+// Units cm/deg like TrackMap. The display frame is the first placed route's,
+// turned so the whole layout's diameter lies along x.
+class TrackLayout {
+ public:
+  struct Params {
+    int max_routes = 6;
+    int min_shared = 2;           // curves in a row two routes must share
+    float min_span_cm = 30.0f;    // their points must spread this far (a pose, not a point)
+    float max_fit_cm = 15.0f;     // rms misfit above this: not the same track
+  };
+  struct Route {
+    TrackMap map;
+    std::string sig;   // curve sequence, canonical rotation
+    bool placed = false;
+    float c = 1, s = 0, tx = 0, ty = 0;  // route frame -> layout frame
+    uint32_t stamp = 0;                  // when last found
+  };
+
+  void set_params(const Params& p) { p_ = p; }
+  void clear();
+  // A lap was (re)found and laid out as `m`: add it, or refresh the route
+  // with the same sequence, and place what can be placed.
+  void add(const TrackMap& m, uint32_t stamp);
+
+  const std::vector<Route>& routes() const { return r_; }
+  int placed_count() const;
+  // The route with this map's sequence, -1 if none.
+  int find(const TrackMap& m) const;
+  // Point of route r's map (its own frame) in the display frame.
+  void to_display(int r, float x, float y, float hdg, float* dx, float* dy, float* dhdg) const;
+  float min_x() const { return min_x_; }
+  float min_y() const { return min_y_; }
+  float max_x() const { return max_x_; }
+  float max_y() const { return max_y_; }
+
+  static std::string signature(const TrackMap& m);
+
+ private:
+  struct Key {
+    int sign, pieces;
+    bool kink;
+    bool operator==(const Key& o) const { return sign == o.sign && pieces == o.pieces && kink == o.kink; }
+  };
+  static std::vector<int> curves(const TrackMap& m);  // curve element indices
+  static Key key(const TrackMap::Elem& e);
+  bool place(Route& b, const Route& a);  // b onto placed a
+  void place_all();
+  void update_frame();
+
+  Params p_;
+  std::vector<Route> r_;
+  int ref_ = -1;          // the route whose frame is the layout frame
+  float rot_ = 0;         // display rotation (rad)
+  float min_x_ = 0, min_y_ = 0, max_x_ = 0, max_y_ = 0;
+};
+
+}  // namespace tracking

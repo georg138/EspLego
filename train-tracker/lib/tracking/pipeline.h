@@ -2,7 +2,10 @@
 #include <cstdint>
 #include <deque>
 
+#include "lap_finder.h"
 #include "lap_stats.h"
+#include "track_layout.h"
+#include "track_map.h"
 #include "radius_est.h"
 #include "segmenter.h"
 #include "yaw_filter.h"
@@ -28,6 +31,14 @@ class Pipeline {
   Segmenter seg;
   RadiusEstimator radius;
   LapStats laps;
+  LapFinder lapfind;
+  TrackMap map;  // the last found lap laid out as pieces, rebuilt on every lap
+  TrackLayout layout;  // every lap found so far, combined where they share curves
+  // Where the train is on the map now; false while there is no map or the
+  // current curve does not fit it.
+  bool train_on_map(float* x, float* y, float* hdg_deg) const;
+  // Laps used so far to learn yaw.scale() (gyro scale correction).
+  int scale_laps() const { return scale_laps_; }
 
   const std::deque<Segment>& segments() const { return segments_; }
   uint32_t segment_count() const { return seg_total_; }
@@ -43,6 +54,9 @@ class Pipeline {
 
  private:
   void pool_radius(Segment& s);
+  void learn_scale();
+  uint32_t lapfind_laps_ = 0;
+  int scale_laps_ = 0;
   float split_cm_now_ = 0;   // current R40/R56 split of the measured radius (0 = params)
   float scale_ = 1.0f;       // measured / true radius, learned from two clusters
   std::deque<Segment> segments_;
