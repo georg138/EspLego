@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace tracking {
 
@@ -58,6 +59,52 @@ void Pipeline::pool_radius(Segment& s) {
   s.radius_certain = two || std::fabs(s.radius_cm_mean / split - 1.0f) > 0.08f;
 }
 
+// A closed lap turns by exactly k x 360 deg, so what the gyro measured over it
+// gives its scale error (the BMI270 is specified to +-1 %, runs 16/17 read
+// 361-362 deg per lap). Only small corrections are believed; a wrong lap
+// would be far off.
+void Pipeline::learn_scale() {
+  const int k = lapfind.turns();
+  const float got = std::fabs(lapfind.last_lap_deg());
+  if (k == 0 || got <= 0) return;
+  const float ratio = 360.0f * std::abs(k) / got;
+  if (std::fabs(ratio - 1.0f) > 0.02f) return;
+  const float target = yaw.scale() * ratio;
+  ++scale_laps_;
+  // half of the first lap's correction, later ones averaged in
+  const float w = scale_laps_ <= 1 ? 0.5f : 0.25f;
+  float k_new = yaw.scale() + w * (target - yaw.scale());
+  k_new = std::min(1.03f, std::max(0.97f, k_new));
+  yaw.set_scale(k_new);
+}
+
+bool Pipeline::train_on_map(float* x, float* y, float* hdg) const {
+  if (!map.valid() || !lapfind.found()) return false;
+  const int p = lapfind.period();
+  const int ph = lapfind.phase();
+  const int next = (ph + 1) % p;
+  const SegType st = seg.state();
+  if (st != SegType::STRAIGHT) {
+    // in the next curve of the lap, as far as its angle so far
+    const int ce = map.curve_elem(next);
+    const TrackMap::Elem& e = map.elems()[ce];
+    if ((st == SegType::CURVE_L) != (e.turn_deg > 0)) return false;
+    map.point_at(ce, std::fabs(seg.live_angle_deg()) / std::fabs(e.turn_deg), x, y, hdg);
+    return true;
+  }
+  // on the straight after the newest curve: distance from its speed
+  const int se = map.straight_before(next);
+  const LapFinder::Curve* nw = lapfind.newest();
+  if (se < 0 || map.elems()[se].len_cm <= 0 || !nw) {
+    map.point_at(map.curve_elem(ph), 1.0f, x, y, hdg);
+    return true;
+  }
+  const TrackMap::Elem& s = map.elems()[se];
+  const float d = (last_t_us_ - nw->t1_us) * 1e-6f * s.speed_cms;
+  map.point_at(se, d / s.len_cm, x, y, hdg);
+  return true;
+}
+
 Radius Pipeline::live_radius(bool* certain) const {
   if (radius.live_valid()) {
     if (certain) *certain = true;
@@ -72,6 +119,10 @@ void Pipeline::reset() {
   seg.reset();
   radius.reset();
   laps.reset();
+  lapfind.reset();
+  lapfind_laps_ = 0;
+  map.clear();
+  layout.clear();
   segments_.clear();
   seg_total_ = n_ = 0;
   last_t_us_ = 0;
@@ -105,7 +156,18 @@ void Pipeline::feed(const Sample& s) {
       out.radius_cm = radius.last_cm();
       out.radius_cm_valid = radius.last_valid();
       out.radius_weight = radius.last_weight();
+      out.rate_steady_dps = radius.last_rate_dps();
+      out.speed_accel_cms = radius.last_speed_cms();
+      out.center_us = radius.last_center_us();
       pool_radius(out);
+      lapfind.on_curve(out);
+      if (lapfind.laps() != lapfind_laps_) {
+        lapfind_laps_ = lapfind.laps();
+        learn_scale();
+        if (map.build(lapfind)) layout.add(map, lapfind.laps());
+      }
+      // A curve off the lap keeps the old map (shown without the train) until
+      // a new lap replaces it: stopping halfway through a curve must not lose it.
     }
     segments_.push_back(out);
     if (segments_.size() > kMaxSegments) segments_.pop_front();

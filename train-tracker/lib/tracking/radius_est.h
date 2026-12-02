@@ -61,6 +61,18 @@ class RadiusEstimator {
   float last_cm() const { return last_cm_; }
   float last_weight() const { return last_w_; }
   bool last_valid() const { return last_valid_; }
+  // Turn rate of that curve's steady part: |omega| weighted by omega^2
+  // (sum |w|^3 / sum w^2), so the entry/exit ramps hardly count. deg/s.
+  float last_rate_dps() const { return last_rate_dps_; }
+  // Its speed from the centripetal acceleration, a = v * omega, fitted the
+  // same way (sum a |w| / sum w^2), cm/s; 0 without a signal. Reads high
+  // by the same factor as the radius (the car leans out).
+  float last_speed_cms() const { return last_speed_cms_; }
+  // Its centre in time, weighted by |omega|. The car smears a curve out
+  // symmetrically (it turns from when its front reaches the curve until its
+  // back leaves it), so the centre stays where the curve's middle is and
+  // angle / last_rate_dps() is its true duration.
+  int64_t last_center_us() const { return last_center_us_; }
   // Running estimate of the curve in progress.
   float live_cm() const;
   bool live_valid() const;
@@ -75,6 +87,7 @@ class RadiusEstimator {
  private:
   bool valid(double cm, double w, int n, float dur_s) const;
   double estimate_cm(int sign) const;
+  double lateral(const double* v, int sign) const;  // along the learned axis
   bool lat_known() const { return lat_n_ >= 2; }
   void finish();
 
@@ -95,10 +108,15 @@ class RadiusEstimator {
   double sa_[3] = {0, 0, 0};  // sum of baseline-corrected horizontal accel * omega^2
   double sw_ = 0;             // sum of omega^2, (rad/s)^2 (validity: rms rate)
   double sw4_ = 0;            // sum of omega^4
+  double sv_[3] = {0, 0, 0};  // sum of baseline-corrected horizontal accel * |omega|
+  double rw2_ = 0, rw3_ = 0;  // sums of omega^2 / |omega|^3 over every curve sample
+  double rw1_ = 0, rtw_ = 0;  // sums of |omega| and (t - curve_t0_) * |omega| (s)
   int64_t straight_t0_ = 0;
   int n_ = 0;
   float last_cm_ = 0, last_w_ = 0;
   bool last_valid_ = false;
+  float last_rate_dps_ = 0, last_speed_cms_ = 0;
+  int64_t last_center_us_ = 0;
 };
 
 }  // namespace tracking

@@ -39,9 +39,9 @@ struct R {
   bool in(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_REC, S_TEST };
-constexpr int kScreens = 5;
-const char* const kNavLabel[kScreens] = {"LIVE", "SEGS", "LAP", "REC", "TEST"};
+enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_MAP, S_REC, S_TEST };
+constexpr int kScreens = 6;
+const char* const kNavLabel[kScreens] = {"LIVE", "SEGS", "LAP", "MAP", "REC", "TEST"};
 
 M5Canvas cv(&M5.Display);
 bool g_ok = false;
@@ -349,8 +349,18 @@ void draw_lap() {
   }
   button(LAP_MODE, L.mode() == LapStats::Mode::MANUAL ? "MODE: manual" : "MODE: auto 360~", MID);
 
-  put(6, 26, L.mode() == LapStats::Mode::MANUAL ? "now (tap LAP MARK at reference):"
-                                                  : "now (new lap each 360~ of heading):", GREY);
+  const LapFinder& F = g_pipe.lapfind;
+  if (F.found()) {
+    // the lap found in the curve sequence, and the gyro correction learned from it
+    std::string t = F.sequence();
+    if (t.size() > 22) t = t.substr(0, 20) + "..";
+    snprintf(b, sizeof b, "x%d gyro%+.1f%% %s", F.repeats(), (g_pipe.yaw.scale() - 1) * 100,
+             t.c_str());
+    put(6, 26, b, CYAN);
+  } else {
+    put(6, 26, L.mode() == LapStats::Mode::MANUAL ? "now (tap LAP MARK at reference):"
+                                                    : "now (new lap each 360~ of heading):", GREY);
+  }
   put_seq(42, L.current_sequence().empty() ? "-" : L.current_sequence(), WHITE);
 
   if (L.has_last()) {
@@ -393,6 +403,113 @@ void draw_lap() {
   snprintf(b, sizeof b, "%d", L.expected_kinks());
   put(246, 170 + 3, b, WHITE, 1);
   normal();
+}
+
+// ---- Map ----
+
+void draw_map() {
+  const TrackMap& M = g_pipe.map;
+  const LapFinder& F = g_pipe.lapfind;
+  char b[64];
+  if (!M.valid()) {
+    header("MAP");
+    put(W / 2, 80, "no lap yet", GREY, 1);
+    put(W / 2, 100, "drive the same lap twice", GREY, 1);
+    return;
+  }
+  snprintf(b, sizeof b, F.found() ? "MAP  x%d" : "MAP  off lap", F.repeats());
+  header(b);
+
+  // What to draw: every placed route of the combined layout when the lap
+  // being driven is one of them (and there is more than one), else this lap.
+  const TrackLayout& L = g_pipe.layout;
+  const int cur = L.find(M);
+  const bool combined = cur >= 0 && L.routes()[cur].placed && L.placed_count() > 1;
+  // point of element i of a route's map (or this lap's, r < 0), display frame
+  auto pt = [&](int r, const TrackMap& m, int i, float t, float* x, float* y, float* h) {
+    float mx, my, mh;
+    m.point_at(i, t, &mx, &my, &mh);
+    if (r >= 0) L.to_display(r, mx, my, mh, x, y, h);
+    else *x = mx, *y = my, *h = mh;
+  };
+  const float bx0 = combined ? L.min_x() : M.min_x(), bx1 = combined ? L.max_x() : M.max_x();
+  const float by0 = combined ? L.min_y() : M.min_y(), by1 = combined ? L.max_y() : M.max_y();
+
+  // fit into the area between header and footer, same scale both ways
+  constexpr int X0 = 8, Y0 = 44, X1 = W - 8, Y1 = NAV_Y - 22;
+  const float w = std::max(1.0f, bx1 - bx0);
+  const float h = std::max(1.0f, by1 - by0);
+  const float k = std::min((X1 - X0) / w, (Y1 - Y0) / h);
+  const float ox = X0 + ((X1 - X0) - w * k) / 2 - bx0 * k;
+  const float oy = Y0 + ((Y1 - Y0) - h * k) / 2 + by1 * k;  // y up -> screen down
+  auto sx = [&](float x) { return int(std::lround(ox + x * k)); };
+  auto sy = [&](float y) { return int(std::lround(oy - y * k)); };
+
+  auto draw_route = [&](int r, const TrackMap& m) {
+    const auto& E = m.elems();
+    for (int i = 0; i < int(E.size()); i++) {
+      const TrackMap::Elem& e = E[i];
+      if (e.len_cm <= 0) continue;
+      const uint16_t col = !e.curve ? WHITE : (e.sw || e.pair ? YELLOW : (e.wide ? ORANGE : CYAN));
+      const int n = e.curve ? e.pieces * 4 : e.pieces;  // also marks the piece joints
+      float px, py, ph;
+      pt(r, m, i, 0, &px, &py, &ph);
+      for (int q = 1; q <= n; q++) {
+        float qx, qy, qh;
+        pt(r, m, i, float(q) / n, &qx, &qy, &qh);
+        cv.drawWideLine(sx(px), sy(py), sx(qx), sy(qy), 2, col);
+        px = qx;
+        py = qy;
+      }
+      // joints between pieces: a dark dot every piece
+      const int pieces = std::max(1, e.pieces);
+      for (int q = 0; q < pieces; q++) {
+        pt(r, m, i, float(q) / pieces, &px, &py, &ph);
+        cv.fillCircle(sx(px), sy(py), 1, DARK);
+      }
+    }
+  };
+  if (combined) {
+    for (int r = 0; r < int(L.routes().size()); r++)
+      if (r != cur && L.routes()[r].placed) draw_route(r, L.routes()[r].map);
+    draw_route(cur, L.routes()[cur].map);  // the one being driven on top
+  } else {
+    draw_route(-1, M);
+  }
+
+  float tx, ty, th;
+  if (F.found() && g_pipe.train_on_map(&tx, &ty, &th)) {
+    if (combined) L.to_display(cur, tx, ty, th, &tx, &ty, &th);
+    const float r = th * 3.14159265f / 180.0f;
+    const int x = sx(tx), y = sy(ty);
+    cv.drawWideLine(x, y, x + int(std::cos(r) * 14), y - int(std::sin(r) * 14), 2, RED);
+    cv.fillCircle(x, y, 6, RED);
+  }
+
+  // legend: a row under the header
+  normal();
+  {
+    struct Key { uint16_t col; const char* name; };
+    static const Key keys[] = {{WHITE, "straight"}, {CYAN, "R40"}, {ORANGE, "R56"},
+                               {YELLOW, "switch"}, {RED, "train"}};
+    const int ly = 25, my = ly + cv.fontHeight() / 2;
+    int x = 6;
+    for (const Key& key : keys) {
+      if (key.col == RED) cv.fillCircle(x + 4, my, 4, RED);
+      else cv.drawWideLine(x, my, x + 10, my, 2, key.col);
+      x += 14;
+      put(x, ly, key.name, key.col);
+      x += tw(key.name) + 10;
+    }
+  }
+  if (combined)
+    snprintf(b, sizeof b, "%.2f x %.2f m  %d routes  lap %.1f m  gap %.0fcm", w / 100, h / 100,
+             L.placed_count(), M.length_cm() / 100, M.closure_cm());
+  else
+    snprintf(b, sizeof b, "%.2f x %.2f m  lap %.1f m  str %d  gap %.0fcm",
+             M.width_cm() / 100, M.height_cm() / 100, M.length_cm() / 100,
+             M.straight_pieces(), M.closure_cm());
+  put(6, NAV_Y - 18, b, GREY);
 }
 
 // ---- Rec / Replay ----
@@ -737,6 +854,7 @@ void update() {
     case S_LIVE: draw_live(); break;
     case S_SEGS: draw_segs(); break;
     case S_LAP: draw_lap(); break;
+    case S_MAP: draw_map(); break;
     case S_REC: draw_rec(); break;
     case S_TEST: draw_test(); break;
   }

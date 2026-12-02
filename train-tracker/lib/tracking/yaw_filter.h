@@ -51,6 +51,10 @@ class YawFilter {
   // replayed run that starts moving straight away has no stationary second
   // to calibrate on.
   void set_calibration(const float bias[3], const float up[3]);
+  // Gyro scale correction (true / measured), learned from closed laps; it
+  // survives reset() since it belongs to the sensor, not the run.
+  void set_scale(float k) { scale_ = k; }
+  float scale() const { return scale_; }
 
  private:
   void finish_block();
@@ -63,6 +67,7 @@ class YawFilter {
   float up_[3] = {0, 0, 1};
   bool calibrated_ = false, stationary_ = false;
   float heading_ = 0, rate_smooth_ = 0, rate_raw_ = 0, progress_ = 0;
+  float scale_ = 1.0f;
   int64_t last_t_ = 0;
   bool have_last_ = false;
 

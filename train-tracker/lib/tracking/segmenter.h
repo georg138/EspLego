@@ -17,6 +17,7 @@ struct Segment {
   float mean_rate = 0;       // mean |yaw rate| deg/s (0 for straights)
   float duration_s = 0;
   bool kink = false;         // one-piece curve: possibly a switch branch
+  bool valley_before = false;  // split from the curve before at a rate dip (one straight piece)
   Radius radius = Radius::R40;
   bool radius_certain = false;  // false = only one rate cluster seen, R40 assumed
   // From the centripetal acceleration (RadiusEstimator, set by Pipeline);
@@ -24,6 +25,9 @@ struct Segment {
   float radius_cm = 0;        // this curve alone
   bool radius_cm_valid = false;
   float radius_weight = 0;    // signal strength of this curve's estimate
+  float rate_steady_dps = 0;  // |yaw rate| of the steady part (RadiusEstimator)
+  float speed_accel_cms = 0;  // speed from centripetal accel, 0 = none (reads high)
+  int64_t center_us = 0;      // |rate|-weighted centre in time (RadiusEstimator)
   // Weighted mean over recent valid curves with a similar turn rate (same
   // radius at the same speed); this is what decides `radius`.
   float radius_cm_mean = 0;
@@ -103,6 +107,7 @@ class Segmenter {
   float vmin_ = 0, vmin_angle_ = 0;
   int64_t vmin_t_ = 0;
   uint32_t splits_ = 0;
+  bool valley_pending_ = false;  // the next curve emitted was split off at a valley
   std::deque<Rate> recent_;
   std::deque<Segment> out_;
 };

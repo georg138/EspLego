@@ -12,14 +12,15 @@ double norm(const double* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2]
 }  // namespace
 
 // sign: +1 left, -1 right.
+double RadiusEstimator::lateral(const double* v, int sign) const {
+  if (!lat_known()) return norm(v);
+  const double ln = norm(lat_sum_);
+  return sign * (v[0] * lat_sum_[0] + v[1] * lat_sum_[1] + v[2] * lat_sum_[2]) / ln;
+}
+
 double RadiusEstimator::estimate_cm(int sign) const {
   if (sw4_ <= 0) return 0;
-  double a = norm(sa_);
-  if (lat_known()) {
-    const double ln = norm(lat_sum_);
-    a = sign * (sa_[0] * lat_sum_[0] + sa_[1] * lat_sum_[1] + sa_[2] * lat_sum_[2]) / ln;
-  }
-  return a * kG / sw4_ * 100.0;
+  return lateral(sa_, sign) * kG / sw4_ * 100.0;
 }
 
 void RadiusEstimator::reset() { *this = RadiusEstimator(p_); }
@@ -35,6 +36,9 @@ void RadiusEstimator::finish() {
   last_cm_ = static_cast<float>(estimate_cm(curve_sign_));
   last_valid_ = valid(last_cm_, sw_, n_, dur);
   last_w_ = static_cast<float>(sw_ * sw_ / std::max(1, n_));  // ~ signal^2 * samples
+  last_center_us_ = curve_t0_ + (rw1_ > 0 ? static_cast<int64_t>(rtw_ / rw1_ * 1e6) : 0);
+  last_rate_dps_ = rw2_ > 0 ? static_cast<float>(rw3_ / rw2_ / kDeg) : 0.0f;
+  last_speed_cms_ = sw_ > 0 && last_valid_ ? static_cast<float>(lateral(sv_, curve_sign_) * kG / sw_ * 100.0) : 0.0f;
   if (last_valid_) {
     // learn the lateral axis, weighted by how much signal this curve carried
     const double an = norm(sa_);
@@ -43,7 +47,9 @@ void RadiusEstimator::finish() {
     ++lat_n_;
   }
   for (double& v : sa_) v = 0;
+  for (double& v : sv_) v = 0;
   sw_ = sw4_ = 0;
+  rw2_ = rw3_ = rw1_ = rtw_ = 0;
   n_ = 0;
 }
 
@@ -69,6 +75,13 @@ void RadiusEstimator::update(const Sample& s, const float* up, bool stationary, 
   if (curve == 0 && prev_curve_ != 0) straight_t0_ = s.t_us;
   prev_curve_ = curve;
 
+  if (curve != 0) {
+    const double w = std::fabs(rate_dps) * kDeg;
+    rw1_ += w;
+    rtw_ += (s.t_us - curve_t0_) * 1e-6 * w;
+    rw2_ += w * w;
+    rw3_ += w * w * w;
+  }
   if (!up) return;
   const float a[3] = {s.ax, s.ay, s.az};
   const float dot = a[0] * up[0] + a[1] * up[1] + a[2] * up[2];
@@ -97,7 +110,10 @@ void RadiusEstimator::update(const Sample& s, const float* up, bool stationary, 
   // sample by omega^2, so the entry/exit (little turning, transients) and any
   // straight bit inside the curve hardly count.
   const double w2 = w * w;
-  for (int i = 0; i < 3; i++) sa_[i] += (h[i] - base_[i]) * w2;
+  for (int i = 0; i < 3; i++) {
+    sa_[i] += (h[i] - base_[i]) * w2;
+    sv_[i] += (h[i] - base_[i]) * std::fabs(w);
+  }
   sw_ += w2;
   sw4_ += w2 * w2;
   ++n_;

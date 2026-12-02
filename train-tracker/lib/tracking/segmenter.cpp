@@ -57,6 +57,7 @@ void Segmenter::end_curve(int64_t t_end) {
     s.duration_s = dur;
     s.mean_rate = dur > 0 ? std::fabs(angle_) / dur : 0;
     s.kink = s.pieces <= p_.kink_max_pieces;
+    s.valley_before = valley_pending_;
     s.t_start_us = start_t_;
     s.radius = classify(s.mean_rate, &s.radius_certain);
     out_.push_back(s);
@@ -64,6 +65,7 @@ void Segmenter::end_curve(int64_t t_end) {
     while (static_cast<int>(recent_.size()) > p_.radius_window_n) recent_.pop_front();
     straight_t0_ = t_end;
   }
+  valley_pending_ = false;
   // else: a bump. The straight simply continues (its start is unchanged).
   state_ = SegType::STRAIGHT;
   confirmed_ = false;
@@ -160,6 +162,7 @@ void Segmenter::update(int64_t t_us, float rate) {
         angle_ = vmin_angle_;
         hold_angle_ = 0;
         end_curve(vmin_t_);
+        valley_pending_ = true;
         state_ = st;
         start_t_ = vmin_t_;
         angle_ = rest;

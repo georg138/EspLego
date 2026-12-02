@@ -6,7 +6,9 @@
 namespace tracking {
 
 void YawFilter::reset() {
+  const float k = scale_;
   *this = YawFilter(p_);
+  scale_ = k;
 }
 
 void YawFilter::restart_block(int64_t t_us) {
@@ -104,7 +106,7 @@ void YawFilter::update(const Sample& s) {
   // noise; a bias estimate good to 0.05 deg/s would still drift 3 deg/min.
   // Until the first calibration the bias is unknown, so nothing is integrated.
   const bool hold = stationary_ || !calibrated_ || std::fabs(raw) < p_.deadband_dps;
-  const float rate = hold ? 0.0f : raw;
+  const float rate = hold ? 0.0f : raw * scale_;
   rate_raw_ = rate;
   heading_ += rate * dt;
   const float alpha = dt / (p_.lp_tau_s + dt);

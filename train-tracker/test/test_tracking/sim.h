@@ -22,6 +22,7 @@ struct Sim {
   int up_sign = 1;
   float rate_hz = 200.0f;
   float jitter = 0.0f;       // fraction of the period
+  float gyro_gain = 1.0f;    // gyro scale error (1.01 = reads 1 % high)
   int64_t t_us = 0;
   // Centripetal accel a = v * omega towards the inside of the curve, on the
   // device axis after up_axis (0 = off). Left curve = +lat.
@@ -41,7 +42,7 @@ struct Sim {
     tracking::Sample s;
     s.t_us = t_us;
     float g[3] = {gyro_noise * gauss(), gyro_noise * gauss(), gyro_noise * gauss()};
-    g[up_axis] += up_sign * rate + bias_dps;
+    g[up_axis] += up_sign * rate * gyro_gain + bias_dps;
     float a[3] = {0, 0, 0};
     a[up_axis] = up_sign * 1.0f;
     if (moving) {

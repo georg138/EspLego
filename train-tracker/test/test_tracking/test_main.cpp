@@ -1,11 +1,15 @@
 #include <unity.h>
 
 #include <cmath>
+#include <deque>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
 
+#include "car_sim.h"
+#include "lap_finder.h"
 #include "lap_stats.h"
 #include "pipeline.h"
 #include "segmenter.h"
@@ -330,7 +334,18 @@ void test_ring() {
 // they have no stationary second to calibrate on and predate the "#cal" line:
 // the parked end of the run (its last second) is fed in front instead.
 
+static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* curves,
+                        const std::function<void(const Pipeline&)>& each = nullptr);
+
 static std::vector<Segment> replay_file(const char* name) {
+  Pipeline p;
+  std::vector<Segment> out;
+  replay_into(p, name, &out);
+  return out;
+}
+
+static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* curves,
+                        const std::function<void(const Pipeline&)>& each) {
   std::string path = __FILE__;
   path = path.substr(0, path.find_last_of('/')) + "/../data/" + name;
   FILE* f = fopen(path.c_str(), "r");
@@ -353,7 +368,6 @@ static std::vector<Segment> replay_file(const char* name) {
     all.push_back(s);
   }
   fclose(f);
-  Pipeline p;
   if (have_cal) {
     p.yaw.set_calibration(cal, cal + 3);
   } else {
@@ -374,7 +388,7 @@ static std::vector<Segment> replay_file(const char* name) {
   }
   TEST_ASSERT_TRUE(p.yaw.calibrated());
   // collect as they come: segments() only keeps the most recent ones
-  std::vector<Segment> out;
+  std::vector<Segment>& out = *curves;
   uint32_t seen = p.segment_count();
   for (const auto& s : all) {
     p.feed(s);
@@ -384,8 +398,8 @@ static std::vector<Segment> replay_file(const char* name) {
       if (g.type != SegType::STRAIGHT) out.push_back(g);
     }
     seen = p.segment_count();
+    if (each) each(p);
   }
-  return out;
 }
 
 // first_big: index of the first 180 deg R56 curve in the run (0..2)
@@ -458,6 +472,383 @@ void test_recorded_run_019_switch() {
   }
 }
 
+// ---------------- lap_finder ----------------
+
+static Segment mk_curve(int pieces, bool wide = false) {
+  Segment g;
+  g.type = pieces > 0 ? SegType::CURVE_L : SegType::CURVE_R;
+  g.pieces = std::abs(pieces);
+  g.angle_deg = pieces * 22.5f;
+  g.kink = g.pieces == 1;
+  g.radius = wide ? Radius::R56 : Radius::R40;
+  g.radius_certain = true;
+  return g;
+}
+
+void test_lapfinder_finds_lap_and_route_change() {
+  LapFinder f;
+  const int lap1[] = {4, 4, 8};
+  for (int l = 0; l < 3; l++)
+    for (int x : lap1) f.on_curve(mk_curve(x, x == 8));
+  TEST_ASSERT_TRUE(f.found());
+  TEST_ASSERT_EQUAL_INT(3, f.period());
+  TEST_ASSERT_EQUAL_INT(1, f.turns());
+  TEST_ASSERT_EQUAL_INT(3, f.repeats());
+  TEST_ASSERT_EQUAL_STRING("L4 L4 L8w", f.sequence().c_str());
+  // switch thrown: the branch adds a left and a right kink
+  const int lap2[] = {1, -1, 4, 4, 8};
+  f.on_curve(mk_curve(1));
+  TEST_ASSERT_FALSE(f.found());
+  for (int i = 1; i < 5; i++) f.on_curve(mk_curve(lap2[i], lap2[i] == 8));
+  for (int x : lap2) f.on_curve(mk_curve(x, x == 8));
+  TEST_ASSERT_TRUE(f.found());
+  TEST_ASSERT_EQUAL_INT(5, f.period());
+  TEST_ASSERT_EQUAL_STRING("L1k R1k L4 L4 L8w", f.sequence().c_str());
+}
+
+void test_lapfinder_needs_whole_turn() {
+  LapFinder f;
+  for (int i = 0; i < 8; i++) f.on_curve(mk_curve(4));  // L4 repeats, but 90 deg is no lap
+  TEST_ASSERT_TRUE(f.found());
+  TEST_ASSERT_EQUAL_INT(4, f.period());  // four of them make the circle
+}
+
+void test_gyro_scale_learned_from_laps() {
+  Pipeline p;
+  Sim s;
+  s.gyro_gain = 1.012f;
+  s.run(p, 2.5f, 0, false);
+  for (int l = 0; l < 10; l++) run_track(p, s, {curve(8, 45), {1.5f, 0}, curve(8, 45), {1.5f, 0}});
+  TEST_ASSERT_TRUE(p.lapfind.found());
+  TEST_ASSERT_TRUE(p.scale_laps() >= 5);
+  TEST_ASSERT_FLOAT_WITHIN(0.004f, 1.0f / 1.012f, p.yaw.scale());
+  TEST_ASSERT_FLOAT_WITHIN(2.0f, 360.0f, std::fabs(p.lapfind.last_lap_deg()));
+}
+
+static void check_found_lap(const char* name, const char* seq, int drop_last = 0) {
+  LapFinder f;
+  const auto v = replay_file(name);
+  for (size_t i = 0; i + drop_last < v.size(); i++) f.on_curve(v[i]);
+  TEST_ASSERT_TRUE_MESSAGE(f.found(), name);
+  TEST_ASSERT_EQUAL_STRING_MESSAGE(seq, f.sequence().c_str(), name);
+}
+
+void test_recorded_laps_found() {
+  check_found_lap("run_004.csv", "L4 L4 L8w");
+  check_found_lap("run_016.csv", "R8w R4 R4");
+  check_found_lap("run_017.csv", "R8w R4 R4");
+  // ends with the start of a curve cut short by stopping
+  check_found_lap("run_018.csv", "L4 L4 L8w L1k R1k", 1);
+}
+
+// ---------------- track_map ----------------
+
+static int curve_count(const TrackMap& m) {
+  int n = 0;
+  for (const auto& e : m.elems()) n += e.curve;
+  return n;
+}
+
+void test_map_of_simulated_oval() {
+  Pipeline p;
+  Sim s;
+  s.speed_mps = 0.25f;  // centripetal accel to match, for the radius
+  s.run(p, 2.5f, 0, false);
+  // 45 deg/s on R40 = 25 cm/s, so 1.5 s of straight = 3 pieces
+  for (int l = 0; l < 3; l++) s.run(p, {curve(8, 45), {1.53f, 0}, curve(8, 45), {1.53f, 0}});
+  TEST_ASSERT_TRUE(p.map.valid());
+  TEST_ASSERT_EQUAL_INT(2, curve_count(p.map));
+  for (const auto& e : p.map.elems())
+    TEST_ASSERT_EQUAL_INT(e.curve ? 8 : 3, e.pieces);
+  TEST_ASSERT_FLOAT_WITHIN(1.0f, 0.0f, p.map.closure_cm());
+  // the train is at the end of the straight, where the next curve starts
+  float x, y, h;
+  TEST_ASSERT_TRUE(p.train_on_map(&x, &y, &h));
+  const auto& next = p.map.elems()[p.map.curve_elem((p.lapfind.phase() + 1) % 2)];
+  TEST_ASSERT_FLOAT_WITHIN(8.0f, 0.0f, std::hypot(x - next.x, y - next.y));
+  TEST_ASSERT_FLOAT_WITHIN(1.0f, next.hdg_deg, h);
+}
+
+void test_map_of_recorded_layouts() {
+  {
+    Pipeline p;
+    std::vector<Segment> v;
+    replay_into(p, "run_016.csv", &v);
+    TEST_ASSERT_TRUE(p.map.valid());
+    TEST_ASSERT_EQUAL_INT(3, curve_count(p.map));
+    // 3 + 3 + 2 (the middle one fixed by the geometry; slow and fast agree)
+    TEST_ASSERT_EQUAL_INT(8, p.map.straight_pieces());
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 0.0f, p.map.closure_cm());
+  }
+  {
+    // 90 R40, 1 straight, 90 R40, 4, 180 R56, 1, switch, 1, R40 back
+    Pipeline p;
+    std::vector<Segment> v;
+    replay_into(p, "run_019.csv", &v);
+    TEST_ASSERT_TRUE(p.map.valid());
+    TEST_ASSERT_EQUAL_INT(5, curve_count(p.map));
+    // The real layout: 1 inside the R40 180, 5 opposite, 2 before the switch,
+    // its R40 piece right behind it (1 + 4 would close too; the centred gaps
+    // tell them apart).
+    TEST_ASSERT_EQUAL_INT(8, p.map.straight_pieces());
+    TEST_ASSERT_TRUE(p.map.closure_cm() < 1.0f);
+    // two kinks: the switch and the R40 piece after it
+    int kinks = 0, switches = 0;
+    for (const auto& e : p.map.elems()) {
+      kinks += e.kink;
+      switches += e.sw;
+    }
+    TEST_ASSERT_EQUAL_INT(2, kinks);
+    TEST_ASSERT_EQUAL_INT(1, switches);
+    // turned so the diameter lies along x: same size as run 18, whose lap
+    // starts at a different curve
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, p.map.diameter_cm(), p.map.width_cm());
+    Pipeline q;
+    std::vector<Segment> w;
+    replay_into(q, "run_018.csv", &w);
+    TEST_ASSERT_TRUE(q.map.valid());
+    int qsw = 0;
+    for (const auto& e : q.map.elems()) qsw += e.sw;
+    TEST_ASSERT_EQUAL_INT(1, qsw);  // its R40 piece reads 30 deg too
+  }
+}
+
+// ---------------- geometric car simulation ----------------
+
+static void kink_means(const std::deque<Segment>& v, float* l, float* r) {
+  float sl = 0, sr = 0;
+  int nl = 0, nr = 0;
+  for (const auto& g : v)
+    if (g.type != SegType::STRAIGHT && g.kink) {
+      if (g.type == SegType::CURVE_L) sl += g.angle_deg, ++nl;
+      else sr += g.angle_deg, ++nr;
+    }
+  *l = nl ? sl / nl : 0;
+  *r = nr ? sr / nr : 0;
+}
+
+// The layouts of runs 18 and 19 as built: one straight next to the switch's
+// R40 piece, after it (18) or before it (19).
+static TrackPath layout_18_19(bool straight_first, int laps) {
+  TrackPath t;
+  for (int i = 0; i < laps; i++) {
+    t.r40(4).straight(1).r40(4).straight(5).r56(8).straight(2).switch_facing(1);
+    if (straight_first) t.straight(1).r40(-1);
+    else t.r40(-1).straight(1);
+  }
+  return t;
+}
+
+// The car model reproduces what the real car read through the switch.
+void test_carsim_matches_recorded_switch() {
+  for (int run = 18; run <= 19; run++) {
+    const auto rec = replay_file(run == 18 ? "run_018.csv" : "run_019.csv");
+    std::deque<Segment> d(rec.begin(), rec.end());
+    float rl, rr;
+    kink_means(d, &rl, &rr);
+    Pipeline p;
+    CarSim c;
+    c.ride(p, layout_18_19(run == 19, 3));
+    float sl, sr;
+    kink_means(p.segments(), &sl, &sr);
+    char msg[96];
+    snprintf(msg, sizeof msg, "run %d: recorded %.1f / %.1f, simulated %.1f / %.1f", run, rl, rr,
+             sl, sr);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(2.0f, rl, sl, msg);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(2.0f, rr, sr, msg);
+  }
+}
+
+// The figure 8 from the photo: two switches joined at their points in the
+// middle; the upper loop runs through both diverging routes, the lower one
+// through both straight routes. Laps start at the junction heading right.
+static TrackPath fig8_upper() {
+  TrackPath t;
+  t.switch_facing(1).straight(3).r40(3).straight(4).r40(4).straight(8).r40(4).straight(4).r40(3)
+      .straight(3).switch_trailing(1);
+  return t;
+}
+static TrackPath fig8_lower() {
+  TrackPath t;
+  t.switch_straight().r40(-8).straight(4).r40(-8).switch_straight();
+  return t;
+}
+
+static int map_turn_pieces(const TrackMap& m) {
+  int n = 0;
+  for (const auto& e : m.elems())
+    if (e.curve) n += e.turn_deg > 0 ? e.pieces : -e.pieces;
+  return n;
+}
+
+// Both switches diverging: the junction turns 45 deg but reads ~61 (their
+// small opposite bends are shorter than the car), rounds to 3 pieces and the
+// lap to 17. The map corrects it to 2 so the drawing turns 360.
+void test_figure8_upper_loop() {
+  TrackPath t;
+  for (int i = 0; i < 5; i++) t.then(fig8_upper());
+  t.switch_facing(1).straight(3);  // finish the junction
+  Pipeline p;
+  CarSim c;
+  c.ride(p, t);
+  TEST_ASSERT_TRUE(p.lapfind.found());
+  TEST_ASSERT_EQUAL_INT(1, p.lapfind.turns());
+  TEST_ASSERT_EQUAL_INT(5, p.lapfind.period());
+  TEST_ASSERT_TRUE(p.map.valid());
+  TEST_ASSERT_EQUAL_INT(16, map_turn_pieces(p.map));
+  char msg[64];
+  snprintf(msg, sizeof msg, "closure %.1f cm", p.map.closure_cm());
+  TEST_ASSERT_TRUE_MESSAGE(p.map.closure_cm() < 6.0f, msg);
+}
+
+void test_figure8_lower_loop() {
+  TrackPath t;
+  for (int i = 0; i < 5; i++) t.then(fig8_lower());
+  t.straight(3);
+  Pipeline p;
+  CarSim c;
+  c.ride(p, t);
+  TEST_ASSERT_TRUE(p.lapfind.found());
+  TEST_ASSERT_EQUAL_INT(-1, p.lapfind.turns());
+  TEST_ASSERT_EQUAL_INT(2, p.lapfind.period());
+  TEST_ASSERT_TRUE(p.map.valid());
+  TEST_ASSERT_EQUAL_INT(-16, map_turn_pieces(p.map));
+  TEST_ASSERT_EQUAL_INT(8, p.map.straight_pieces());
+  TEST_ASSERT_TRUE(p.map.closure_cm() < 1.0f);
+}
+
+// Switching loops every lap: one switch diverging, one straight at each
+// pass, read as a single ~30 deg kink; the figure 8 is one lap turning 0.
+void test_figure8_alternating() {
+  TrackPath t;
+  for (int i = 0; i < 4; i++) t.then(fig8_upper()).then(fig8_lower());
+  t.straight(3);
+  Pipeline p;
+  CarSim c;
+  c.ride(p, t);
+  TEST_ASSERT_TRUE(p.lapfind.found());
+  TEST_ASSERT_EQUAL_INT(0, p.lapfind.turns());
+  TEST_ASSERT_EQUAL_INT(8, p.lapfind.period());
+  TEST_ASSERT_TRUE(p.map.valid());
+  TEST_ASSERT_EQUAL_INT(0, map_turn_pieces(p.map));
+  char msg[64];
+  snprintf(msg, sizeof msg, "closure %.1f cm", p.map.closure_cm());
+  TEST_ASSERT_TRUE_MESSAGE(p.map.closure_cm() < 6.0f, msg);
+}
+
+// Run 22, on the figure 8: upper loop only, lower loop only, then switching
+// loops every lap. Each phase's lap is found and mapped: the junction through
+// both diverging routes (reads ~59, 3 pieces) drawn as 45 deg, the R40 pieces
+// next to it not taken for switches; switching shows both switches.
+void test_recorded_run_022_figure8() {
+  struct Lap {
+    int period, turns, pieces, switches, pairs, straights;
+    float closure;
+  };
+  std::vector<Lap> laps;
+  uint32_t ll = 0;
+  Pipeline p;
+  std::vector<Segment> v;
+  replay_into(p, "run_022.csv", &v, [&](const Pipeline& q) {
+    if (q.lapfind.laps() == ll) return;
+    ll = q.lapfind.laps();
+    int sw = 0, pairs = 0;
+    for (const auto& e : q.map.elems()) {
+      sw += e.sw;
+      pairs += e.pair;
+    }
+    laps.push_back({q.lapfind.period(), q.lapfind.turns(), map_turn_pieces(q.map), sw, pairs,
+                    q.map.straight_pieces(), q.map.closure_cm()});
+  });
+  int seen[3] = {0, 0, 0};  // upper, lower, alternating
+  for (const auto& l : laps) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "period %d turns %d pieces %d switches %d closure %.1f", l.period,
+             l.turns, l.pieces, l.switches, l.closure);
+    const int k = l.turns == 1 ? 0 : l.turns == -1 ? 1 : 2;
+    ++seen[k];
+    TEST_ASSERT_EQUAL_INT_MESSAGE(k == 0 ? 6 : k == 1 ? 2 : 9, l.period, msg);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(16 * l.turns, l.pieces, msg);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(k == 2 ? 2 : 0, l.switches, msg);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(k == 0 ? 1 : 0, l.pairs, msg);
+    TEST_ASSERT_TRUE_MESSAGE(l.closure < 1.0f, msg);
+  }
+  TEST_ASSERT_TRUE(seen[0] >= 3 && seen[1] >= 3 && seen[2] >= 2);
+  // Straight pieces as counted on the track: upper 7 + 2 + 0 + 1, lower
+  // 4 + 4, switching 2 + 0 + 1 + 2 + 7 + 0 + 2 + 4. (Two of the switching
+  // lap's are drawn swapped: 1 / 1 where they are 0 / 2, same direction.)
+  int last[3] = {0, 0, 0};
+  for (const auto& l : laps) last[l.turns == 1 ? 0 : l.turns == -1 ? 1 : 2] = l.straights;
+  TEST_ASSERT_EQUAL_INT(10, last[0]);
+  TEST_ASSERT_EQUAL_INT(8, last[1]);
+  TEST_ASSERT_EQUAL_INT(18, last[2]);
+}
+
+// ---------------- combined layout ----------------
+
+// Run 22 drives the upper loop, the lower loop, then both by turns. The lower
+// loop shares no curve with the upper one and waits; the switching lap shares
+// curves with both and joins all three into one layout.
+void test_layout_combines_run_022() {
+  Pipeline p;
+  std::vector<Segment> v;
+  int placed_after_two = -1;
+  replay_into(p, "run_022.csv", &v, [&](const Pipeline& q) {
+    if (q.layout.routes().size() == 2 && placed_after_two < 0) placed_after_two = q.layout.placed_count();
+  });
+  TEST_ASSERT_EQUAL_INT(1, placed_after_two);  // upper placed, lower waits
+  TEST_ASSERT_EQUAL_INT(3, int(p.layout.routes().size()));
+  TEST_ASSERT_EQUAL_INT(3, p.layout.placed_count());
+  // The figure 8 is about 1.9 x 1.8 m (the upper loop alone 1.7 x 1.1)
+  const float w = p.layout.max_x() - p.layout.min_x(), h = p.layout.max_y() - p.layout.min_y();
+  char msg[64];
+  snprintf(msg, sizeof msg, "%.0f x %.0f cm", w, h);
+  TEST_ASSERT_TRUE_MESSAGE(w > 170 && w < 210 && h > 160 && h < 200, msg);
+}
+
+// The same with the simulated figure 8: the shared stretches line up, so
+// the lower loop drawn on its own lands where the switching lap has it.
+void test_layout_combines_simulated_figure8() {
+  TrackPath t;
+  for (int i = 0; i < 4; i++) t.then(fig8_upper());
+  for (int i = 0; i < 4; i++) t.then(fig8_lower());
+  for (int i = 0; i < 4; i++) t.then(fig8_upper()).then(fig8_lower());
+  t.straight(3);
+  Pipeline p;
+  CarSim c;
+  c.ride(p, t);
+  TEST_ASSERT_EQUAL_INT(3, int(p.layout.routes().size()));
+  TEST_ASSERT_EQUAL_INT(3, p.layout.placed_count());
+  // the lower loop's R40 half circles: their start points in the display
+  // frame, as placed alone and as part of the switching lap, coincide
+  const TrackLayout& L = p.layout;
+  int lo = -1, alt = -1;
+  for (int r = 0; r < 3; r++) {
+    if (L.routes()[r].sig == "R8 R8 ") lo = r;
+    if (L.routes()[r].sig.size() > 20) alt = r;
+  }
+  TEST_ASSERT_TRUE(lo >= 0 && alt >= 0);
+  auto starts = [&](int r) {
+    std::vector<std::pair<float, float>> out;
+    const auto& E = L.routes()[r].map.elems();
+    for (int i = 0; i < int(E.size()); i++)
+      if (E[i].curve && E[i].pieces == 8) {
+        float x, y, h, dx, dy, dh;
+        L.routes()[r].map.point_at(i, 0, &x, &y, &h);
+        L.to_display(r, x, y, h, &dx, &dy, &dh);
+        out.push_back({dx, dy});
+      }
+    return out;
+  };
+  const auto a = starts(lo), b = starts(alt);
+  TEST_ASSERT_EQUAL_INT(2, int(a.size()));
+  for (const auto& pa : a) {
+    float best = 1e9f;
+    for (const auto& pb : b) best = std::min(best, std::hypot(pa.first - pb.first, pa.second - pb.second));
+    TEST_ASSERT_TRUE(best < 8.0f);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -486,5 +877,18 @@ int main() {
   RUN_TEST(test_recorded_run_017_fast);
   RUN_TEST(test_recorded_run_018_switch);
   RUN_TEST(test_recorded_run_019_switch);
+  RUN_TEST(test_lapfinder_finds_lap_and_route_change);
+  RUN_TEST(test_lapfinder_needs_whole_turn);
+  RUN_TEST(test_gyro_scale_learned_from_laps);
+  RUN_TEST(test_recorded_laps_found);
+  RUN_TEST(test_map_of_simulated_oval);
+  RUN_TEST(test_map_of_recorded_layouts);
+  RUN_TEST(test_carsim_matches_recorded_switch);
+  RUN_TEST(test_figure8_upper_loop);
+  RUN_TEST(test_figure8_lower_loop);
+  RUN_TEST(test_figure8_alternating);
+  RUN_TEST(test_recorded_run_022_figure8);
+  RUN_TEST(test_layout_combines_run_022);
+  RUN_TEST(test_layout_combines_simulated_figure8);
   return UNITY_END();
 }
