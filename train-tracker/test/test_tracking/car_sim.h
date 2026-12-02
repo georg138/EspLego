@@ -56,6 +56,7 @@ struct CarSim {
   // train keeps its speed; tests set the tracker to match (sim_pipeline()).
   double straight_speed_factor = 1.0;
   double step_cm = 0.1;
+  double s_now = 0;  // where the car is on the path (cm), for `each`
 
   // Park (calibration), then drive the whole path once at constant speed.
   // `each`, if given, is called after every sample.
@@ -99,6 +100,7 @@ struct CarSim {
       while (d < -3.14159265358979) d += 2 * 3.14159265358979;
       prev = hd;
       p.feed(sim.make(float(d / TrackPath::kDeg / dt), true));
+      s_now = s;
       if (each) each(p);
       sim.t_us += int64_t(1e6 * dt);
       const size_t si = std::min(straight.size() - 1, size_t(std::max(0.0, s / step_cm)));

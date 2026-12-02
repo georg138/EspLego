@@ -222,10 +222,15 @@ bool TrackMap::build(const LapFinder& f) {
   auto reads_switch = [&](int j) {
     return f.lap_curve(j)->kink && kink_deg(j) >= p_.switch_min_deg;
   };
+  // filled once the piece count is checked (below); is_switch() runs later
+  std::vector<bool> is_pair(p);
   auto is_switch = [&](int j) {
-    const int jp = (j + p - 1) % p;
+    const int jp = (j + p - 1) % p, jn = (j + 1) % p;
     const LapFinder::Curve* c = f.lap_curve(j);
     const LapFinder::Curve* cp = f.lap_curve(jp);
+    const LapFinder::Curve* cn = f.lap_curve(jn);
+    // likewise the R40 pieces right beside a junction (two switches' S-bends)
+    if ((is_pair[jp] && cp->type != c->type) || (is_pair[jn] && cn->type != c->type)) return false;
     return reads_switch(j) && !(cp->type != c->type && reads_switch(jp));
   };
 
@@ -272,7 +277,6 @@ bool TrackMap::build(const LapFinder& f) {
   }
   // A curve that had to lose a piece reads more than it turns: the figure 8's
   // junction, two switches' S-bends in a row (2 x 22.5 net, reads ~59).
-  std::vector<bool> is_pair(p);
   for (int j = 0; j < p; j++)
     is_pair[j] = !f.lap_curve(j)->kink && std::abs(pieces[j]) < std::abs(measured_pieces[j]);
 
