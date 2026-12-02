@@ -255,7 +255,13 @@ until one that links them is found. On run 22's figure 8 the upper loop
 comes first, the lower loop waits, and the switching lap (sharing 5 curves
 with the upper loop and both half circles with the lower one) joins all three
 into one 1.9 x 1.8 m layout. The whole layout is turned so its diameter is
-horizontal.
+horizontal. MAP draws it merged: the routes one after the other, routes with
+fewer switches first, each only where it is not on track already drawn
+(within 8 cm, same direction, sampled every 3 cm). So every piece of track
+appears once (run 22: 7.3 m of the 15.1 m the three routes add up to), the
+lower loop whole, and the switch routes only as the branches they add. A
+switch's diverging route shares its points with the straight route; drawn
+first it would hide part of the straight track, hence the order.
 Following the train across switches: after every curve the last up to 24
 curves driven are matched against every known route (cyclic, backwards from
 the newest; the pipeline keeps them itself, the lap finder drops its own on

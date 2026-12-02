@@ -804,6 +804,30 @@ void test_layout_combines_run_022() {
   char msg[64];
   snprintf(msg, sizeof msg, "%.0f x %.0f cm", w, h);
   TEST_ASSERT_TRUE_MESSAGE(w > 170 && w < 210 && h > 160 && h < 200, msg);
+
+  // Merged: each piece of track once. The three routes add up to ~15 m; the
+  // track itself is the two loops, ~7.3 m. The lower loop (no switches) is
+  // drawn whole, the switches' routes only as the branches they add.
+  float merged = 0, sum = 0;
+  for (const auto& l : p.layout.merged()) merged += std::hypot(l.x1 - l.x0, l.y1 - l.y0);
+  for (const auto& r : p.layout.routes()) sum += r.map.length_cm();
+  snprintf(msg, sizeof msg, "merged %.0f of %.0f cm", merged, sum);
+  TEST_ASSERT_TRUE_MESSAGE(merged > 0.42f * sum && merged < 0.55f * sum, msg);
+  int lower = -1;
+  for (int r = 0; r < 3; r++)
+    if (p.layout.routes()[r].sig == "R8 R8 ") lower = r;
+  TEST_ASSERT_TRUE(lower >= 0);
+  const TrackMap& lm = p.layout.routes()[lower].map;
+  for (int i = 0; i < int(lm.elems().size()); i++)
+    for (float t = 0; t <= 1.0f; t += 0.25f) {
+      float x, y, hh, dx, dy, dh;
+      lm.point_at(i, t, &x, &y, &hh);
+      p.layout.to_display(lower, x, y, hh, &dx, &dy, &dh);
+      float best = 1e9f;
+      for (const auto& l : p.layout.merged())
+        best = std::min(best, std::hypot(l.x0 - dx, l.y0 - dy));
+      TEST_ASSERT_TRUE(best < 4.0f);  // on a drawn line (samples every 3 cm)
+    }
 }
 
 // The same with the simulated figure 8: the shared stretches line up, so

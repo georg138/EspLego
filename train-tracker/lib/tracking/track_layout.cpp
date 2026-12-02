@@ -11,6 +11,7 @@ constexpr float kRad = 3.14159265f / 180.0f;
 
 void TrackLayout::clear() {
   r_.clear();
+  merged_.clear();
   ref_ = -1;
   rot_ = 0;
   min_x_ = min_y_ = max_x_ = max_y_ = 0;
@@ -83,6 +84,7 @@ void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   // place everything again from the first route on.
   place_all();
   update_frame();
+  merge();
 }
 
 // Longest run of curves in a row that b shares with a (both cyclic); its
@@ -224,6 +226,68 @@ void TrackLayout::update_frame() {
     max_x_ = std::max(max_x_, x);
     min_y_ = std::min(min_y_, y);
     max_y_ = std::max(max_y_, y);
+  }
+}
+
+// Draw the placed routes one after the other, each only where it is not on
+// track already drawn: sampled every merge_step_cm, a sample within merge_cm
+// of an earlier route's sample with the same heading (either direction) is
+// shared track. What is left of later routes are the branches.
+void TrackLayout::merge() {
+  merged_.clear();
+  struct P {
+    float x, y, h;  // display frame, heading in deg
+    Kind kind;
+  };
+  std::vector<P> done;
+  auto kind_of = [](const TrackMap::Elem& e) {
+    if (!e.curve) return STRAIGHT;
+    if (e.sw || e.pair) return SWITCH;
+    return e.wide ? R56 : R40;
+  };
+  // Routes with fewer switches first: a switch's diverging route shares its
+  // points with the straight route, so drawn first it would hide part of the
+  // straight track (the figure 8's lower loop at the junction); drawn later
+  // it only adds the branch.
+  std::vector<int> order;
+  for (int r = 0; r < int(r_.size()); r++)
+    if (r_[r].placed) order.push_back(r);
+  auto switches = [&](int r) {
+    int n = 0;
+    for (const auto& e : r_[r].map.elems()) n += e.sw + 2 * e.pair;
+    return n;
+  };
+  std::stable_sort(order.begin(), order.end(),
+                   [&](int a, int b) { return switches(a) < switches(b); });
+  for (int r : order) {
+    std::vector<P> pts;
+    const auto& E = r_[r].map.elems();
+    for (int i = 0; i < int(E.size()); i++) {
+      if (E[i].len_cm <= 0) continue;
+      const int n = std::max(1, int(std::ceil(E[i].len_cm / p_.merge_step_cm)));
+      for (int k = pts.empty() ? 0 : 1; k <= n; k++) {
+        float x, y, h, dx, dy, dh;
+        r_[r].map.point_at(i, float(k) / n, &x, &y, &h);
+        to_display(r, x, y, h, &dx, &dy, &dh);
+        pts.push_back({dx, dy, dh, kind_of(E[i])});
+      }
+    }
+    std::vector<bool> shared(pts.size(), false);
+    for (size_t i = 0; i < pts.size(); i++)
+      for (const auto& d : done) {
+        if (std::fabs(d.x - pts[i].x) > p_.merge_cm || std::fabs(d.y - pts[i].y) > p_.merge_cm)
+          continue;
+        float dh = std::fmod(std::fabs(d.h - pts[i].h), 180.0f);
+        dh = std::min(dh, 180.0f - dh);
+        if (std::hypot(d.x - pts[i].x, d.y - pts[i].y) <= p_.merge_cm && dh <= p_.merge_deg) {
+          shared[i] = true;
+          break;
+        }
+      }
+    for (size_t i = 1; i < pts.size(); i++)
+      if (!(shared[i - 1] && shared[i]))
+        merged_.push_back({pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, pts[i].kind});
+    done.insert(done.end(), pts.begin(), pts.end());
   }
 }
 
