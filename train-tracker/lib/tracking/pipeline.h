@@ -56,9 +56,14 @@ class Pipeline {
   bool layout_loaded() const { return layout_loaded_; }  // came from a saved one
   // A saved layout the laps driven do not fit (two in a row could not be
   // placed onto it): the track was probably rebuilt; RESET to relearn.
-  bool layout_mismatch() const { return layout_loaded_ && unplaced_laps_ >= 2; }
+  bool layout_mismatch() const { return !frozen_ && layout_loaded_ && unplaced_laps_ >= 2; }
   // The last lap found was a new route but every route slot holds a placed one.
-  bool layout_full() const { return last_add_ == TrackLayout::FULL; }
+  bool layout_full() const { return !frozen_ && last_add_ == TrackLayout::FULL; }
+  // Frozen: the layout is fixed (laps found change nothing, no new track is
+  // drawn) and the train is taken to be on it: the graph locator's best
+  // place is where it is. Saved with the layout; only with a placed one.
+  void set_frozen(bool f);
+  bool frozen() const { return frozen_; }
   // Laps used so far to learn yaw.scale() (gyro scale correction).
   int scale_laps() const { return scale_laps_; }
 
@@ -77,6 +82,7 @@ class Pipeline {
  private:
   uint32_t layout_version_ = 0;
   bool layout_loaded_ = false;
+  bool frozen_ = false;
   int unplaced_laps_ = 0;  // laps found in a row that did not place onto the layout
   TrackLayout::AddResult last_add_ = TrackLayout::REFRESHED;
   void pool_radius(Segment& s);

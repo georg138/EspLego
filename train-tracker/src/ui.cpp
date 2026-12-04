@@ -407,6 +407,8 @@ void draw_lap() {
 
 // ---- Map ----
 
+constexpr R FREEZE_BTN{W - 70, 44, 66, 22};
+
 void draw_map() {
   const TrackMap& M = g_pipe.map;
   const LapFinder& F = g_pipe.lapfind;
@@ -422,7 +424,9 @@ void draw_map() {
   const int loc = g_pipe.located_route();
   const bool on_graph = g_pipe.gloc.sure();
   const NewTrack& N = g_pipe.fresh;
-  if (g_pipe.layout_mismatch()) snprintf(b, sizeof b, "MAP  layout changed? RESET");
+  if (g_pipe.frozen())
+    snprintf(b, sizeof b, on_graph ? "MAP  frozen, on track" : "MAP  frozen, finding...");
+  else if (g_pipe.layout_mismatch()) snprintf(b, sizeof b, "MAP  layout changed? RESET");
   else if (g_pipe.layout_full()) snprintf(b, sizeof b, "MAP  layout full");
   else if (N.off()) snprintf(b, sizeof b, "MAP  new track");
   else if (F.found()) snprintf(b, sizeof b, "MAP  x%d", F.repeats());
@@ -441,7 +445,8 @@ void draw_map() {
   bool trails = false;
   for (const auto& t : N.trails()) trails |= t.new_cm >= 60.0f || t.closed;
   // a saved layout (or new track beside it): always the whole layout
-  const bool combined = ((trails || g_pipe.layout_loaded() || !M.valid()) && L.placed_count() > 0) ||
+  const bool combined = ((trails || g_pipe.layout_loaded() || g_pipe.frozen() || !M.valid()) &&
+                         L.placed_count() > 0) ||
                         (cur >= 0 && L.routes()[cur].placed &&
                          (L.placed_count() > 1 || !L.graph().switches().empty()));
   // drawn alone: the located route's map, else this lap's
@@ -541,7 +546,13 @@ void draw_map() {
   // else on the route its recent curves match, else on the repeating lap.
   float tx, ty, th;
   bool on;
-  if (combined && N.off() && N.pose(&tx, &ty, &th)) {  // on new track
+  bool unsure = false;
+  if (combined && g_pipe.frozen() && g_pipe.gloc.best(&tx, &ty, &th)) {
+    // frozen: the train is on this track, at the locator's best place
+    L.layout_to_display(tx, ty, th, &tx, &ty, &th);
+    on = true;
+    unsure = !on_graph;
+  } else if (combined && N.off() && N.pose(&tx, &ty, &th)) {  // on new track
     L.layout_to_display(tx, ty, th, &tx, &ty, &th);
     on = true;
   } else if (combined && on_graph && g_pipe.gloc.best(&tx, &ty, &th)) {
@@ -562,7 +573,12 @@ void draw_map() {
     const float r = th * 3.14159265f / 180.0f;
     const int x = sx(tx), y = sy(ty);
     cv.drawWideLine(x, y, x + int(std::cos(r) * 14), y - int(std::sin(r) * 14), 2, RED);
-    cv.fillCircle(x, y, 6, RED);
+    if (unsure) {  // still finding: a ring
+      cv.drawCircle(x, y, 6, RED);
+      cv.drawCircle(x, y, 5, RED);
+    } else {
+      cv.fillCircle(x, y, 6, RED);
+    }
   }
 
   // legend: a row under the header
@@ -581,6 +597,8 @@ void draw_map() {
       x += tw(key.name) + 10;
     }
   }
+  if (L.placed_count() > 0)
+    button(FREEZE_BTN, g_pipe.frozen() ? "FROZEN" : "FREEZE", g_pipe.frozen() ? BLUE : MID);
   if (combined)
     snprintf(b, sizeof b, "%.2f x %.2f m  %d routes  lap %.1f m  gap %.0fcm", w / 100, h / 100,
              L.placed_count(), alone.length_cm() / 100, alone.closure_cm());
@@ -873,6 +891,9 @@ void touch(int x, int y) {
       break;
     case S_TEST:
       test_touch(x, y);
+      break;
+    case S_MAP:
+      if (FREEZE_BTN.in(x, y) && g_pipe.layout.placed_count() > 0) g_pipe.set_frozen(!g_pipe.frozen());
       break;
     default:
       break;

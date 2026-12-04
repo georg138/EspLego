@@ -297,6 +297,12 @@ route is not added and MAP says "layout full". On a loaded layout, two laps
 in a row that do not place onto it mean the track was probably rebuilt: MAP
 says "layout changed? RESET" instead of quietly growing a second layout
 (the oval of run 16 driven on the figure 8's saved layout).
+FREEZE (MAP, top right, once there is a layout) fixes the layout: laps
+found change nothing, no new track is drawn, no warnings; the train is taken
+to be on it, so the dot is always the graph locator's best place (a ring
+while it is not sure yet, header "frozen, finding..." / "frozen, on
+track"). Saved with the layout; RESET unfreezes. A replay started while
+frozen runs on the frozen layout (to test the locating with recordings).
 The layout survives sleep and reboots: after every change it is written to
 `/layout.txt` on the SD card (text: the learned gyro scale, then every
 route's pieces; placement and graph are rebuilt on load), and loaded at

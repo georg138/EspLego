@@ -1247,6 +1247,35 @@ void test_layout_mismatch_and_full() {
   TEST_ASSERT_EQUAL_STRING("L2 R1k L4 L4 L8 R1k ", d.layout.routes()[0].sig.c_str());
 }
 
+// Frozen: the layout stays as it is whatever is driven (no routes added, no
+// new track, no warnings), and survives a save and load.
+void test_frozen_layout() {
+  Pipeline a;
+  std::vector<Segment> v;
+  replay_into(a, "run_022.csv", &v);
+  a.set_frozen(true);
+  TEST_ASSERT_TRUE(a.frozen());
+  Pipeline b;
+  TEST_ASSERT_TRUE(b.load_layout(a.save_layout()));
+  TEST_ASSERT_TRUE(b.frozen());
+  const std::string before = b.layout.save();
+  bool warned = false, trails = false;
+  std::vector<Segment> w;
+  replay_into(b, "run_016.csv", &w, [&](const Pipeline& q) {
+    warned |= q.layout_mismatch() || q.layout_full();
+    trails |= !q.fresh.trails().empty();
+  });
+  TEST_ASSERT_FALSE(warned);
+  TEST_ASSERT_FALSE(trails);
+  TEST_ASSERT_EQUAL_STRING(before.c_str(), b.layout.save().c_str());
+  TEST_ASSERT_TRUE(b.gloc.valid());  // still placing the train somewhere on it
+  b.set_frozen(false);
+  TEST_ASSERT_FALSE(b.frozen());
+  Pipeline c;  // nothing to freeze
+  c.set_frozen(true);
+  TEST_ASSERT_FALSE(c.frozen());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1297,5 +1326,6 @@ int main() {
   RUN_TEST(test_layout_saved_and_reloaded);
   RUN_TEST(test_layout_knows_reversed_and_misread_routes);
   RUN_TEST(test_layout_mismatch_and_full);
+  RUN_TEST(test_frozen_layout);
   return UNITY_END();
 }

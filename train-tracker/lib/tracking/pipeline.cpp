@@ -194,8 +194,16 @@ void Pipeline::locate() {
 // unsure for the first laps), then the layout.
 std::string Pipeline::save_layout() const {
   char b[64];
-  snprintf(b, sizeof b, "gyro %.5f %d\n", yaw.scale(), scale_laps_);
+  snprintf(b, sizeof b, "gyro %.5f %d\nfrozen %d\n", yaw.scale(), scale_laps_, frozen_ ? 1 : 0);
   return b + layout.save();
+}
+
+void Pipeline::set_frozen(bool f) {
+  f = f && layout.placed_count() > 0;
+  if (f == frozen_) return;
+  frozen_ = f;
+  if (f) fresh.reset();  // nothing new to draw on a fixed layout
+  ++layout_version_;     // saved with it
 }
 
 bool Pipeline::load_layout(const std::string& text) {
@@ -209,7 +217,12 @@ bool Pipeline::load_layout(const std::string& text) {
     }
     p += used;
   }
+  int fz = 0;
+  used = 0;
+  const bool have_fz = sscanf(p, "frozen %d\n%n", &fz, &used) == 1 && used > 0;
+  if (have_fz) p += used;
   if (!layout.load(p)) return false;
+  frozen_ = have_fz && fz && layout.placed_count() > 0;
   gloc.reset();
   gloc.set_graph(layout.graph());
   fresh.reset();
@@ -240,6 +253,7 @@ void Pipeline::reset() {
   fresh.reset();
   ++layout_version_;
   layout_loaded_ = false;
+  frozen_ = false;
   unplaced_laps_ = 0;
   last_add_ = TrackLayout::REFRESHED;
   loc_route_ = loc_curve_ = -1;
@@ -276,7 +290,7 @@ void Pipeline::feed(const Sample& s) {
   {
     uint8_t kind = TrackGraph::STRAIGHT;
     if (st != SegType::STRAIGHT) kind = live_radius(nullptr) == Radius::R56 ? TrackGraph::R56 : TrackGraph::R40;
-    fresh.update(dt, yaw.heading_deg(), curve_speed_cms_, kind, !yaw.stationary(), gloc);
+    if (!frozen_) fresh.update(dt, yaw.heading_deg(), curve_speed_cms_, kind, !yaw.stationary(), gloc);
   }
 
   Segment out;
@@ -294,7 +308,7 @@ void Pipeline::feed(const Sample& s) {
       if (lapfind.laps() != lapfind_laps_) {
         lapfind_laps_ = lapfind.laps();
         learn_scale();
-        if (map.build(lapfind)) {
+        if (map.build(lapfind) && !frozen_) {
           last_add_ = layout.add(map, lapfind.laps());
           unplaced_laps_ = last_add_ == TrackLayout::UNPLACED ? unplaced_laps_ + 1 : 0;
           ++layout_version_;
