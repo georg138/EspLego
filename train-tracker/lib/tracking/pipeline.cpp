@@ -214,6 +214,7 @@ bool Pipeline::load_layout(const std::string& text) {
   gloc.set_graph(layout.graph());
   fresh.reset();
   layout_loaded_ = layout.placed_count() > 0;
+  unplaced_laps_ = 0;
   return true;
 }
 
@@ -239,6 +240,8 @@ void Pipeline::reset() {
   fresh.reset();
   ++layout_version_;
   layout_loaded_ = false;
+  unplaced_laps_ = 0;
+  last_add_ = TrackLayout::REFRESHED;
   loc_route_ = loc_curve_ = -1;
   recent_.clear();
   have_last_ = false;
@@ -292,7 +295,8 @@ void Pipeline::feed(const Sample& s) {
         lapfind_laps_ = lapfind.laps();
         learn_scale();
         if (map.build(lapfind)) {
-          layout.add(map, lapfind.laps());
+          last_add_ = layout.add(map, lapfind.laps());
+          unplaced_laps_ = last_add_ == TrackLayout::UNPLACED ? unplaced_laps_ + 1 : 0;
           ++layout_version_;
           gloc.set_graph(layout.graph());
           fresh.recheck(gloc);

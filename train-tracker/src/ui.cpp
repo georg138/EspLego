@@ -422,7 +422,9 @@ void draw_map() {
   const int loc = g_pipe.located_route();
   const bool on_graph = g_pipe.gloc.sure();
   const NewTrack& N = g_pipe.fresh;
-  if (N.off()) snprintf(b, sizeof b, "MAP  new track");
+  if (g_pipe.layout_mismatch()) snprintf(b, sizeof b, "MAP  layout changed? RESET");
+  else if (g_pipe.layout_full()) snprintf(b, sizeof b, "MAP  layout full");
+  else if (N.off()) snprintf(b, sizeof b, "MAP  new track");
   else if (F.found()) snprintf(b, sizeof b, "MAP  x%d", F.repeats());
   else if (on_graph) snprintf(b, sizeof b, "MAP  on track");
   else if (loc >= 0) snprintf(b, sizeof b, "MAP  on route");

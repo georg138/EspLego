@@ -62,15 +62,15 @@ int TrackLayout::placed_count() const {
   return n;
 }
 
-void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
-  if (!m.valid()) return;
+TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
+  if (!m.valid()) return REFRESHED;
   int i = find(m);
   if (i >= 0) {
     r_[i].map = m;
     r_[i].stamp = stamp;
     ++r_[i].seen;
     rebuild();
-    return;
+    return r_[i].placed ? REFRESHED : UNPLACED;
   }
   TrackMap rev;
   m.reversed(&rev);
@@ -78,7 +78,7 @@ void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   if (i >= 0) {  // driven the other way round: the map stays as it was
     r_[i].stamp = stamp;
     ++r_[i].seen;
-    return;
+    return r_[i].placed ? REFRESHED : UNPLACED;
   }
   // a new reading: placed (either way round), on a route's track already?
   const TrackMap* keep = &m;
@@ -95,15 +95,17 @@ void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
       if (lies_on(b, ai)) {
         r_[ai].stamp = stamp;
         ++r_[ai].seen;
-        return;
+        return REFRESHED;
       }
     }
   }
   if (int(r_.size()) >= p_.max_routes) {
-    // drop the route found longest ago (never the reference while it is in use)
-    int old = 0;
-    for (int k = 1; k < int(r_.size()); k++)
-      if (r_[k].stamp < r_[old].stamp) old = k;
+    // room from the unplaced route found longest ago; placed ones carry the
+    // layout (the graph is built from them) and are never dropped
+    int old = -1;
+    for (int k = 0; k < int(r_.size()); k++)
+      if (!r_[k].placed && (old < 0 || r_[k].stamp < r_[old].stamp)) old = k;
+    if (old < 0) return FULL;
     r_.erase(r_.begin() + old);
   }
   Route r;
@@ -112,6 +114,7 @@ void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   r.stamp = stamp;
   r_.push_back(r);
   rebuild();
+  return r_.back().placed ? ADDED : UNPLACED;
 }
 
 void TrackLayout::rebuild() {

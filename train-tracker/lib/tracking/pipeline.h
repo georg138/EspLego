@@ -54,6 +54,11 @@ class Pipeline {
   bool load_layout(const std::string& text);
   uint32_t layout_version() const { return layout_version_; }
   bool layout_loaded() const { return layout_loaded_; }  // came from a saved one
+  // A saved layout the laps driven do not fit (two in a row could not be
+  // placed onto it): the track was probably rebuilt; RESET to relearn.
+  bool layout_mismatch() const { return layout_loaded_ && unplaced_laps_ >= 2; }
+  // The last lap found was a new route but every route slot holds a placed one.
+  bool layout_full() const { return last_add_ == TrackLayout::FULL; }
   // Laps used so far to learn yaw.scale() (gyro scale correction).
   int scale_laps() const { return scale_laps_; }
 
@@ -72,6 +77,8 @@ class Pipeline {
  private:
   uint32_t layout_version_ = 0;
   bool layout_loaded_ = false;
+  int unplaced_laps_ = 0;  // laps found in a row that did not place onto the layout
+  TrackLayout::AddResult last_add_ = TrackLayout::REFRESHED;
   void pool_radius(Segment& s);
   void learn_scale();
   uint32_t lapfind_laps_ = 0;
