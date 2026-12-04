@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "sample.h"
 
@@ -35,6 +36,12 @@ uint32_t rec_retries();                  // recovered write errors this recordin
 uint32_t rec_gaps();                     // ... that still lost data
 const char* rec_error_text();            // why recording stopped ("" if it did not)
 int64_t free_bytes();                    // -1 until known; minus bytes written since
+
+// --- small text files (the saved layout); main loop, blocking ---
+// Written to <path>.tmp and renamed, so a cut-off write leaves the old file.
+bool write_text(const char* path, const std::string& text);
+bool read_text(const char* path, std::string* text);
+bool remove_file(const char* path);
 
 // --- file list (call refresh_list() when entering the screen) ---
 void refresh_list();

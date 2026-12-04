@@ -30,6 +30,10 @@ class GraphLocator {
     // drifts, and a fast one lets wrong places (another loop driven the other
     // way round) fit as well as the right one.
     float offset_gain = 0.05f;
+    // ...but a fresh hypothesis's offset (taken from the heading when it was
+    // seeded, maybe in a curve: up to ~15 deg off) settles fast first:
+    // + young_gain * exp(-age / young_s).
+    float young_gain = 0.5f, young_s = 4.0f;
     float curve_deg_cm = 0.8f;   // more curvature than this is "in a curve"
     float straight_factor = 1.12f;
     float default_speed = 40.0f;  // cm/s until a curve has shown it
@@ -40,6 +44,9 @@ class GraphLocator {
     float sure_ratio = 1.4f;
     float lost_err_deg = 25.0f;   // all worse than this for lost_s: start over
     float lost_s = 2.0f;
+    // Not sure for this long and the best worse than sure_err_deg: fresh
+    // hypotheses everywhere too (the right one may have been pruned early).
+    float unsure_s = 3.0f;
     float apart_cm = 40.0f;       // other good hypotheses farther away: unsure
   };
   struct Hyp {
@@ -96,6 +103,7 @@ class GraphLocator {
   float heading_ = 0;  // latest gyro heading
   bool need_seed_ = false, seed_near_ = false;
   float lost_for_ = 0;
+  float unsure_for_ = 0;
 };
 
 }  // namespace tracking

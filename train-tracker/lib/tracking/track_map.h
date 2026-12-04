@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "lap_finder.h"
@@ -75,6 +76,11 @@ class TrackMap {
 
   // Point and heading at fraction t (0..1) of element i.
   void point_at(int i, float t, float* x, float* y, float* hdg_deg) const;
+
+  // Text form (a saved layout): appended to out; load reads it from *p and
+  // moves *p past it. Positions are recomputed, not stored.
+  void save(std::string* out) const;
+  bool load(const char** p);
 
  private:
   void walk(float* end_x, float* end_y);  // fills x/y/hdg of every element

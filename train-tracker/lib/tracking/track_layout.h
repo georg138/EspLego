@@ -74,6 +74,11 @@ class TrackLayout {
 
   static std::string signature(const TrackMap& m);
 
+  // Text form: every route's map; placement, merge and graph are rebuilt on
+  // load. load() replaces what is here; false (and empty) if unreadable.
+  std::string save() const;
+  bool load(const std::string& text);
+
  private:
   struct Key {
     int sign, pieces;
@@ -86,6 +91,7 @@ class TrackLayout {
   void place_all();
   void update_frame();
   void merge();
+  void rebuild();  // place, frame, merge, graph
 
   Params p_;
   std::vector<Route> r_;

@@ -284,6 +284,19 @@ combinations never driven as a lap. Simulated figure 8 learned from the
 switching lap only, then driven in any order: sure and right throughout.
 Run 22 replayed twice (the graph known in the second pass): sure 99 % of
 the time, on the right loop in every big curve.
+The layout survives sleep and reboots: after every change it is written to
+`/layout.txt` on the SD card (text: the learned gyro scale, then every
+route's pieces; placement and graph are rebuilt on load), and loaded at
+boot (and after a replay ends). MAP then shows it at once, header
+"finding..." until the graph locator is sure where the train is: put down
+anywhere, either way round, it needs no lap (run 22 on its saved layout:
+found after 3.6 s, then sure 91 % of the time and right whenever sure).
+The gyro scale is saved with it because a fresh one lets the heading drift
+~0.2 deg/s, enough to keep the locator unsure for the first laps. RESET
+forgets the layout (the file keeps only the gyro scale). The locator also
+reseeds when it has not been sure for 3 s with the best worse than 15 deg
+(not only when all are off by 25), and a fresh hypothesis's heading offset
+settles fast for its first ~4 s (0.5/s), then slowly (0.05/s).
 New track, drawn as soon as the train leaves the known track
 (`lib/tracking/new_track`), long before a lap through it is found and placed
 (run 22: the lower loop shares no curve with the upper one, so no lap places

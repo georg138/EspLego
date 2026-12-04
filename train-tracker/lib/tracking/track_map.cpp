@@ -1,5 +1,7 @@
 #include "track_map.h"
 
+#include <cstdio>
+
 #include <algorithm>
 #include <cmath>
 
@@ -468,6 +470,60 @@ bool TrackMap::build(const LapFinder& f) {
   if (ang > 90) ang -= 180;
   if (ang <= -90) ang += 180;
   rot_deg_ = -ang;
+  walk(&ex, &ey);
+  return true;
+}
+
+// "map <n> <rot> <closure> <diameter>", then one "e ..." line per element.
+void TrackMap::save(std::string* out) const {
+  char b[160];
+  snprintf(b, sizeof b, "map %d %.3f %.2f %.2f\n", int(elems_.size()), rot_deg_, closure_cm_,
+           diameter_cm_);
+  *out += b;
+  for (const Elem& e : elems_) {
+    snprintf(b, sizeof b, "e %d %d %d %d %d %d %d %d %.3f %.3f %.2f %d\n", e.curve, e.wide, e.kink,
+             e.sw, e.pair, e.trailing, e.pieces, e.seen_pieces, e.turn_deg, e.len_cm, e.speed_cms,
+             e.min_pieces);
+    *out += b;
+  }
+}
+
+namespace {
+// the next line of *p (without the newline); false at the end
+bool next_line(const char** p, std::string* line) {
+  const char* s = *p;
+  if (!*s) return false;
+  const char* e = s;
+  while (*e && *e != '\n') ++e;
+  line->assign(s, e - s);
+  *p = *e ? e + 1 : e;
+  return true;
+}
+}  // namespace
+
+bool TrackMap::load(const char** p) {
+  clear();
+  std::string line;
+  int n = 0;
+  if (!next_line(p, &line) ||
+      sscanf(line.c_str(), "map %d %f %f %f", &n, &rot_deg_, &closure_cm_, &diameter_cm_) != 4 ||
+      n <= 0 || n > 400)
+    return false;
+  for (int i = 0; i < n; i++) {
+    Elem e;
+    int c, w, k, sw, pr, tr;
+    if (!next_line(p, &line) ||
+        sscanf(line.c_str(), "e %d %d %d %d %d %d %d %d %f %f %f %d", &c, &w, &k, &sw, &pr, &tr,
+               &e.pieces, &e.seen_pieces, &e.turn_deg, &e.len_cm, &e.speed_cms,
+               &e.min_pieces) != 12) {
+      clear();
+      return false;
+    }
+    e.curve = c, e.wide = w, e.kink = k, e.sw = sw, e.pair = pr, e.trailing = tr;
+    if (e.curve) curve_elem_.push_back(int(elems_.size()));
+    elems_.push_back(e);
+  }
+  float ex, ey;
   walk(&ex, &ey);
   return true;
 }

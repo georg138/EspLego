@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 namespace tracking {
@@ -188,6 +189,34 @@ void Pipeline::locate() {
   }
 }
 
+// "gyro <scale> <laps>" (the gyro scale learned so far: without it the
+// heading drifts ~0.2 deg/s on a fresh boot, enough to keep the locator
+// unsure for the first laps), then the layout.
+std::string Pipeline::save_layout() const {
+  char b[64];
+  snprintf(b, sizeof b, "gyro %.5f %d\n", yaw.scale(), scale_laps_);
+  return b + layout.save();
+}
+
+bool Pipeline::load_layout(const std::string& text) {
+  const char* p = text.c_str();
+  float k = 0;
+  int laps = 0, used = 0;
+  if (sscanf(p, "gyro %f %d\n%n", &k, &laps, &used) == 2 && used > 0) {
+    if (k > 0.97f && k < 1.03f) {
+      yaw.set_scale(k);
+      scale_laps_ = laps;
+    }
+    p += used;
+  }
+  if (!layout.load(p)) return false;
+  gloc.reset();
+  gloc.set_graph(layout.graph());
+  fresh.reset();
+  layout_loaded_ = layout.placed_count() > 0;
+  return true;
+}
+
 Radius Pipeline::live_radius(bool* certain) const {
   if (radius.live_valid()) {
     if (certain) *certain = true;
@@ -208,6 +237,8 @@ void Pipeline::reset() {
   layout.clear();
   gloc.reset();
   fresh.reset();
+  ++layout_version_;
+  layout_loaded_ = false;
   loc_route_ = loc_curve_ = -1;
   recent_.clear();
   have_last_ = false;
@@ -262,6 +293,7 @@ void Pipeline::feed(const Sample& s) {
         learn_scale();
         if (map.build(lapfind)) {
           layout.add(map, lapfind.laps());
+          ++layout_version_;
           gloc.set_graph(layout.graph());
           fresh.recheck(gloc);
         }

@@ -291,7 +291,7 @@ void GraphLocator::update(float dt, float heading, float speed, bool moving) {
       ds = std::max(-lim, std::min(lim, ds));
       h.s = g.loop ? std::fmod(h.s + ds + g.len, g.len) : std::max(0.0f, std::min(g.len, h.s + ds));
     } else {
-      h.offset += p_.offset_gain * dt * e;
+      h.offset += (p_.offset_gain + p_.young_gain * std::exp(-h.age / p_.young_s)) * dt * e;
     }
     h.cost = h.cost * (1 - dt / p_.tau_s) + e * e * dt;
     h.age += dt;
@@ -326,6 +326,11 @@ void GraphLocator::update(float dt, float heading, float speed, bool moving) {
     if (std::hypot(x - bx, y - by) > p_.apart_cm) alone = false;
   }
   sure_ = b.age > 2.0f && rms < p_.sure_err_deg && alone;
+  unsure_for_ = !sure_ && rms > p_.sure_err_deg ? unsure_for_ + dt : 0;
+  if (unsure_for_ > p_.unsure_s) {
+    unsure_for_ = 0;
+    seed(heading, false, true);
+  }
 }
 
 void GraphLocator::prune() {
