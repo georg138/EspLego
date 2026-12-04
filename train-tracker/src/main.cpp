@@ -15,6 +15,25 @@ Settings g_settings;
 ReplayState g_replay;
 
 namespace {
+constexpr const char* kLayoutPath = "/layout.txt";
+uint32_t g_saved_layout = 0;      // g_pipe.layout_version() last saved / loaded
+
+// The layout learned so far is kept on the SD card across sleep and reboots.
+void load_layout() {
+  std::string t;
+  if (sdlog::read_text(kLayoutPath, &t) && g_pipe.load_layout(t))
+    Serial.printf("layout loaded: %d routes\n", int(g_pipe.layout.routes().size()));
+  g_saved_layout = g_pipe.layout_version();
+}
+
+// Live only (a replay's layout is not the real one): after every change.
+void save_layout() {
+  if (g_replay.loaded || g_pipe.layout_version() == g_saved_layout) return;
+  g_saved_layout = g_pipe.layout_version();
+  // also when empty (after RESET): it keeps the learned gyro scale
+  if (!sdlog::write_text(kLayoutPath, g_pipe.save_layout())) Serial.println("layout save failed");
+}
+
 tracking::Sample g_pending;       // replay sample read ahead but not yet due
 bool g_have_pending = false;
 double g_replay_clock_us = 0;     // position in the recorded timeline
@@ -26,6 +45,7 @@ void app_settings_changed() {
   g_settings.save();
 }
 
+// RESET: forget the layout too (save_layout() then saves an empty one).
 void app_reset_tracking() { g_pipe.reset(); }
 
 void app_replay_start(const char* name) {
@@ -45,6 +65,7 @@ void app_replay_stop() {
   g_replay.active = g_replay.loaded = false;
   g_pipe.reset();
   g_settings.apply(g_pipe);
+  load_layout();  // back to the real one
 }
 
 // Feed the recorded samples that are due; the same Pipeline::feed() as live data.
@@ -84,6 +105,7 @@ void setup() {
   g_settings.apply(g_pipe);
   ui::begin();
   sdlog::begin();
+  load_layout();
   if (!imu::begin()) ui::show_error("IMU not found");
   net::begin();
   // 5 V on the Grove ports (RFID2, servo) on battery; AW9523/AXP2101 are on
@@ -112,6 +134,7 @@ void loop() {
     sdlog::push(s);
   }
   replay_step();
+  save_layout();
   net::loop();
   ui::update();
   delay(1);

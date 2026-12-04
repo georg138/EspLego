@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <string>
 
 #include "lap_finder.h"
 #include "lap_stats.h"
@@ -46,6 +47,13 @@ class Pipeline {
   // known. Its position there, in that route map's frame.
   int located_route() const { return loc_route_; }
   bool train_on_route(float* x, float* y, float* hdg_deg) const;
+  // The layout as text (to keep it across a reboot), and back: the graph
+  // locator then looks for the train on it (header "finding" until sure).
+  // layout_version() changes whenever the layout does (save it then).
+  std::string save_layout() const;
+  bool load_layout(const std::string& text);
+  uint32_t layout_version() const { return layout_version_; }
+  bool layout_loaded() const { return layout_loaded_; }  // came from a saved one
   // Laps used so far to learn yaw.scale() (gyro scale correction).
   int scale_laps() const { return scale_laps_; }
 
@@ -62,6 +70,8 @@ class Pipeline {
   }
 
  private:
+  uint32_t layout_version_ = 0;
+  bool layout_loaded_ = false;
   void pool_radius(Segment& s);
   void learn_scale();
   uint32_t lapfind_laps_ = 0;

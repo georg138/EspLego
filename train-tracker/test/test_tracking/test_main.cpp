@@ -1099,6 +1099,60 @@ void test_new_track_drawn_before_lap() {
   TEST_ASSERT_TRUE_MESSAGE(on >= pts * 8 / 10, msg);
 }
 
+// The layout survives a reboot: saved as text, loaded into a fresh pipeline,
+// the same drawing and graph; driving on it, the train is found within
+// seconds (no lap needed), and the laps driven add no routes.
+void test_layout_saved_and_reloaded() {
+  Pipeline a;
+  std::vector<Segment> v;
+  replay_into(a, "run_022.csv", &v);
+  const std::string text = a.save_layout();
+  TEST_ASSERT_EQUAL(3, int(a.layout.routes().size()));
+
+  Pipeline b;
+  TEST_ASSERT_TRUE(b.load_layout(text));
+  TEST_ASSERT_TRUE(b.layout_loaded());
+  TEST_ASSERT_EQUAL(3, b.layout.placed_count());
+  TEST_ASSERT_EQUAL(int(a.layout.graph().switches().size()), int(b.layout.graph().switches().size()));
+  TEST_ASSERT_EQUAL(int(a.layout.graph().runs().size()), int(b.layout.graph().runs().size()));
+  TEST_ASSERT_EQUAL(int(a.layout.graph_lines().size()), int(b.layout.graph_lines().size()));
+  TEST_ASSERT_FLOAT_WITHIN(0.5f, a.layout.max_x() - a.layout.min_x(), b.layout.max_x() - b.layout.min_x());
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), b.save_layout().c_str());
+
+  // where the train really is: run 22 replayed a second time on the learned
+  // pipeline (sure 99 % there), every 10 ms
+  std::vector<float> TX(12000, 1e9f), TY(12000, 1e9f);
+  {
+    std::vector<Segment> w2;
+    replay_into(a, "run_022.csv", &w2, [&](const Pipeline& q) {
+      const int k = int(q.last_t_us() / 10000);
+      float x, y, h;
+      if (k < 12000 && q.gloc.sure() && q.gloc.best(&x, &y, &h)) TX[k] = x, TY[k] = y;
+    });
+  }
+  double first = -1;
+  long n = 0, sure = 0, right = 0;
+  std::vector<Segment> w;
+  replay_into(b, "run_022.csv", &w, [&](const Pipeline& q) {
+    const double t = q.last_t_us() * 1e-6;
+    const int k = int(q.last_t_us() / 10000);
+    if (q.gloc.sure() && first < 0) first = t;
+    if (first < 0 || t > 110 || k >= 12000 || TX[k] > 1e8f) return;
+    ++n;
+    float x, y, h;
+    if (!q.gloc.sure() || !q.gloc.best(&x, &y, &h)) return;
+    ++sure;
+    right += std::hypot(x - TX[k], y - TY[k]) < 30.0f;
+  });
+  char msg[128];
+  snprintf(msg, sizeof msg, "found after %.1f s, then sure %ld of %ld, right %ld", first, sure, n, right);
+  printf("%s\n", msg);
+  TEST_ASSERT_TRUE_MESSAGE(first > 0 && first < 15, msg);
+  TEST_ASSERT_TRUE_MESSAGE(sure > n * 85 / 100, msg);
+  TEST_ASSERT_TRUE_MESSAGE(right >= sure * 97 / 100, msg);
+  TEST_ASSERT_EQUAL(3, int(b.layout.routes().size()));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1146,5 +1200,6 @@ int main() {
   RUN_TEST(test_graph_single_routes);
   RUN_TEST(test_graph_locator_follows_any_switching);
   RUN_TEST(test_new_track_drawn_before_lap);
+  RUN_TEST(test_layout_saved_and_reloaded);
   return UNITY_END();
 }

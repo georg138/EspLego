@@ -82,6 +82,10 @@ void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
     r.stamp = stamp;
     r_.push_back(r);
   }
+  rebuild();
+}
+
+void TrackLayout::rebuild() {
   // Each rebuild lays a route out afresh (its own start and rotation), so
   // place everything again from the first route on.
   place_all();
@@ -309,6 +313,49 @@ void TrackLayout::merge() {
         merged_.push_back({pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, pts[i].kind});
     done.insert(done.end(), pts.begin(), pts.end());
   }
+}
+
+// "layout 1 <routes>", then per route "route <stamp>" and its map.
+std::string TrackLayout::save() const {
+  std::string out;
+  char b[64];
+  snprintf(b, sizeof b, "layout 1 %d\n", int(r_.size()));
+  out += b;
+  for (const Route& r : r_) {
+    snprintf(b, sizeof b, "route %u\n", unsigned(r.stamp));
+    out += b;
+    r.map.save(&out);
+  }
+  return out;
+}
+
+bool TrackLayout::load(const std::string& text) {
+  clear();
+  const char* p = text.c_str();
+  int ver = 0, n = 0, used = 0;
+  if (sscanf(p, "layout %d %d\n%n", &ver, &n, &used) != 2 || ver != 1 || n < 0 ||
+      n > p_.max_routes || used <= 0)
+    return false;
+  p += used;
+  for (int i = 0; i < n; i++) {
+    unsigned stamp = 0;
+    used = 0;
+    if (sscanf(p, "route %u\n%n", &stamp, &used) != 1 || used <= 0) {
+      clear();
+      return false;
+    }
+    p += used;
+    Route r;
+    if (!r.map.load(&p)) {
+      clear();
+      return false;
+    }
+    r.sig = signature(r.map);
+    r.stamp = stamp;
+    r_.push_back(r);
+  }
+  rebuild();
+  return true;
 }
 
 }  // namespace tracking

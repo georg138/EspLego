@@ -411,7 +411,7 @@ void draw_map() {
   const TrackMap& M = g_pipe.map;
   const LapFinder& F = g_pipe.lapfind;
   char b[64];
-  if (!M.valid()) {
+  if (!M.valid() && g_pipe.layout.placed_count() == 0) {
     header("MAP");
     put(W / 2, 80, "no lap yet", GREY, 1);
     put(W / 2, 100, "drive the same lap twice", GREY, 1);
@@ -424,7 +424,10 @@ void draw_map() {
   const NewTrack& N = g_pipe.fresh;
   if (N.off()) snprintf(b, sizeof b, "MAP  new track");
   else if (F.found()) snprintf(b, sizeof b, "MAP  x%d", F.repeats());
-  else snprintf(b, sizeof b, on_graph ? "MAP  on track" : loc >= 0 ? "MAP  on route" : "MAP  off lap");
+  else if (on_graph) snprintf(b, sizeof b, "MAP  on track");
+  else if (loc >= 0) snprintf(b, sizeof b, "MAP  on route");
+  else if (g_pipe.layout_loaded()) snprintf(b, sizeof b, "MAP  finding...");
+  else snprintf(b, sizeof b, "MAP  off lap");
   header(b);
 
   // What to draw: every placed route of the combined layout when the lap
@@ -435,7 +438,8 @@ void draw_map() {
   // track driven off the graph so far (new_cm), drawn on the layout too
   bool trails = false;
   for (const auto& t : N.trails()) trails |= t.new_cm >= 60.0f || t.closed;
-  const bool combined = (trails && L.placed_count() > 0) ||
+  // a saved layout (or new track beside it): always the whole layout
+  const bool combined = ((trails || g_pipe.layout_loaded() || !M.valid()) && L.placed_count() > 0) ||
                         (cur >= 0 && L.routes()[cur].placed &&
                          (L.placed_count() > 1 || !L.graph().switches().empty()));
   // drawn alone: the located route's map, else this lap's

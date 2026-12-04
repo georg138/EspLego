@@ -297,6 +297,46 @@ void begin() {
 
 bool present() { return g_present; }
 
+bool write_text(const char* path, const std::string& text) {
+  Lock l;
+  if (!mount()) return false;
+  char tmp[48];
+  snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  File f = SD.open(tmp, FILE_WRITE);
+  if (!f) return false;
+  const size_t n = f.write(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+  f.close();
+  if (n != text.size()) {
+    SD.remove(tmp);
+    return false;
+  }
+  SD.remove(path);
+  return SD.rename(tmp, path);
+}
+
+bool read_text(const char* path, std::string* text) {
+  Lock l;
+  if (!mount()) return false;
+  File f = SD.open(path, FILE_READ);
+  if (!f) return false;
+  text->clear();
+  text->reserve(f.size());
+  char b[256];
+  for (;;) {
+    const int n = f.read(reinterpret_cast<uint8_t*>(b), sizeof b);
+    if (n <= 0) break;
+    text->append(b, n);
+  }
+  f.close();
+  return true;
+}
+
+bool remove_file(const char* path) {
+  Lock l;
+  if (!mount()) return false;
+  return SD.remove(path);
+}
+
 void start_recording(const char* note) {
   snprintf(g_note, sizeof g_note, "%s", note ? note : "");
   g_cmd = 1;
