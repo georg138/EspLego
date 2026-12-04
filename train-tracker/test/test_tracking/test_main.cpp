@@ -1053,6 +1053,52 @@ void test_graph_locator_follows_any_switching() {
   TEST_ASSERT_TRUE_MESSAGE(right >= sure * 98 / 100, msg);
 }
 
+// Run 22 drives the upper loop, then the lower loop, which shares no curves
+// with it, so no lap places it until the switching laps. The new track is
+// drawn from where the train left the known loop: the trails, while they
+// exist, must lie on the lower loop as the final graph has it.
+void test_new_track_drawn_before_lap() {
+  Pipeline p;
+  std::vector<Segment> v;
+  std::vector<NewTrack::Trail> seen;  // each trail at its longest
+  float most_new = 0;
+  GraphLocator early;  // the graph while only the upper loop is known
+  replay_into(p, "run_022.csv", &v, [&](const Pipeline& q) {
+    if (q.layout.routes().size() == 1 && q.sample_count() % 200 == 0) early = q.gloc;
+    for (const auto& t : q.fresh.trails()) {
+      if (t.new_cm > most_new) most_new = t.new_cm;
+      bool found = false;
+      for (auto& s : seen)
+        if (s.pts.size() <= t.pts.size() && !s.pts.empty() && s.pts[0].x == t.pts[0].x &&
+            s.pts[0].y == t.pts[0].y) {
+          s = t;
+          found = true;
+        }
+      if (!found && t.new_cm > 0) seen.push_back(t);
+    }
+  });
+  int pts = 0, on = 0;
+  for (const auto& t : seen) {
+    if (t.new_cm < 100) continue;
+    for (const auto& q : t.pts) {
+      if (q.known) continue;
+      ++pts;
+      // on the lower loop: on the final graph, away from the upper loop
+      on += p.gloc.near_track(q.x, q.y, q.h, 25.0f, 30.0f) &&
+            !early.near_track(q.x, q.y, q.h, 10.0f, 30.0f);
+    }
+  }
+  char msg[128];
+  snprintf(msg, sizeof msg, "trails %d, most new %.0f cm, %d of %d points on the final graph",
+           int(seen.size()), most_new, on, pts);
+  printf("%s\n", msg);
+  TEST_ASSERT_TRUE_MESSAGE(most_new > 200, msg);
+  // once the switching laps have placed the lower loop, its trail is gone
+  for (const auto& t : p.fresh.trails())
+    TEST_ASSERT_FALSE_MESSAGE(t.closed, "the lower loop's trail is still there");
+  TEST_ASSERT_TRUE_MESSAGE(on >= pts * 8 / 10, msg);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1099,5 +1145,6 @@ int main() {
   RUN_TEST(test_graph_from_switching_lap_only);
   RUN_TEST(test_graph_single_routes);
   RUN_TEST(test_graph_locator_follows_any_switching);
+  RUN_TEST(test_new_track_drawn_before_lap);
   return UNITY_END();
 }
