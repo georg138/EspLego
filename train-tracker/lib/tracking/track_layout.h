@@ -31,6 +31,10 @@ class TrackLayout {
     float merge_cm = 8.0f;
     float merge_deg = 25.0f;
     float merge_step_cm = 3.0f;
+    // A lap read differently from every route but lying on one of them (a
+    // curve misread, a straight a piece off) is that route, not a new one.
+    float on_cm = 15.0f;
+    float on_share = 0.95f;
   };
   // The merged layout, display frame: each piece of track once, branches
   // where a route leaves the others (at its switches).
@@ -45,12 +49,16 @@ class TrackLayout {
     bool placed = false;
     float c = 1, s = 0, tx = 0, ty = 0;  // route frame -> layout frame
     uint32_t stamp = 0;                  // when last found
+    int seen = 1;                        // laps found as this route (also misread or reversed)
   };
 
   void set_params(const Params& p) { p_ = p; }
   void clear();
-  // A lap was (re)found and laid out as `m`: add it, or refresh the route
-  // with the same sequence, and place what can be placed.
+  // A lap was (re)found and laid out as `m`: refresh the route with the
+  // same sequence (its newer measurement replaces the map); the same route
+  // driven the other way round or lying on a placed route's track (a
+  // misread) only counts as seen; else add it (in whichever direction
+  // places it onto the layout) and place what can be placed.
   void add(const TrackMap& m, uint32_t stamp);
 
   const std::vector<Route>& routes() const { return r_; }
@@ -92,6 +100,9 @@ class TrackLayout {
   void update_frame();
   void merge();
   void rebuild();  // place, frame, merge, graph
+  // Does placed b lie on route ri's track (on_share of its points within
+  // on_cm, same direction)?
+  bool lies_on(const Route& b, int ri) const;
 
   Params p_;
   std::vector<Route> r_;

@@ -474,6 +474,23 @@ bool TrackMap::build(const LapFinder& f) {
   return true;
 }
 
+void TrackMap::reversed(TrackMap* out) const {
+  out->p_ = p_;
+  out->clear();
+  out->rot_deg_ = rot_deg_ + 180.0f;
+  out->closure_cm_ = closure_cm_;
+  out->diameter_cm_ = diameter_cm_;
+  for (int i = int(elems_.size()) - 1; i >= 0; i--) {
+    Elem e = elems_[i];
+    e.turn_deg = -e.turn_deg;
+    if (e.sw) e.trailing = !e.trailing;
+    if (e.curve) out->curve_elem_.push_back(int(out->elems_.size()));
+    out->elems_.push_back(e);
+  }
+  float ex, ey;
+  out->walk(&ex, &ey);
+}
+
 // "map <n> <rot> <closure> <diameter>", then one "e ..." line per element.
 void TrackMap::save(std::string* out) const {
   char b[160];
