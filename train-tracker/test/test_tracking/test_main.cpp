@@ -1211,6 +1211,42 @@ void test_layout_knows_reversed_and_misread_routes() {
   TEST_ASSERT_TRUE(tried >= 2);
 }
 
+// A saved layout that the laps driven do not fit (the track was rebuilt)
+// is reported, not quietly extended; a full route list never drops a route
+// the layout is built from.
+void test_layout_mismatch_and_full() {
+  Pipeline a;
+  std::vector<Segment> v;
+  replay_into(a, "run_022.csv", &v);
+  Pipeline b;
+  TEST_ASSERT_TRUE(b.load_layout(a.save_layout()));
+  bool mismatch = false;
+  std::vector<Segment> w;
+  replay_into(b, "run_016.csv", &w, [&](const Pipeline& q) { mismatch |= q.layout_mismatch(); });
+  TEST_ASSERT_TRUE_MESSAGE(mismatch, "the oval driven on the figure 8's layout");
+
+  // two slots: the lower loop (not placeable yet) makes room for the
+  // switching lap, the upper loop stays
+  Pipeline c;
+  TrackLayout::Params lp;
+  lp.max_routes = 2;
+  c.layout.set_params(lp);
+  std::vector<Segment> u;
+  replay_into(c, "run_022.csv", &u);
+  TEST_ASSERT_EQUAL(2, c.layout.placed_count());
+  TEST_ASSERT_EQUAL_STRING("L2 R1k L4 L4 L8 R1k ", c.layout.routes()[0].sig.c_str());
+  // one slot, placed: the lower loop is not added
+  Pipeline d;
+  lp.max_routes = 1;
+  d.layout.set_params(lp);
+  bool full = false;
+  std::vector<Segment> x;
+  replay_into(d, "run_022.csv", &x, [&](const Pipeline& q) { full |= q.layout_full(); });
+  TEST_ASSERT_TRUE(full);
+  TEST_ASSERT_EQUAL(1, int(d.layout.routes().size()));
+  TEST_ASSERT_EQUAL_STRING("L2 R1k L4 L4 L8 R1k ", d.layout.routes()[0].sig.c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1260,5 +1296,6 @@ int main() {
   RUN_TEST(test_new_track_drawn_before_lap);
   RUN_TEST(test_layout_saved_and_reloaded);
   RUN_TEST(test_layout_knows_reversed_and_misread_routes);
+  RUN_TEST(test_layout_mismatch_and_full);
   return UNITY_END();
 }

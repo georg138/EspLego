@@ -58,8 +58,16 @@ class TrackLayout {
   // same sequence (its newer measurement replaces the map); the same route
   // driven the other way round or lying on a placed route's track (a
   // misread) only counts as seen; else add it (in whichever direction
-  // places it onto the layout) and place what can be placed.
-  void add(const TrackMap& m, uint32_t stamp);
+  // places it onto the layout) and place what can be placed. Full: an
+  // unplaced route makes room (the oldest), placed ones never do (the
+  // track graph is built from them).
+  enum AddResult : uint8_t {
+    REFRESHED,  // a known route (also the other way round, or misread)
+    ADDED,      // a new route, placed onto the layout
+    UNPLACED,   // a new route sharing too little with the layout to place it
+    FULL,       // a new route, but max_routes routes all placed: not added
+  };
+  AddResult add(const TrackMap& m, uint32_t stamp);
 
   const std::vector<Route>& routes() const { return r_; }
   int placed_count() const;

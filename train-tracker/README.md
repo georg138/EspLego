@@ -291,6 +291,12 @@ onto each route in turn it may lie on that route's track (95 % of it within
 15 cm, the same way): a misread (a one-piece curve read as a kink or not, a
 straight a piece off). Either only counts as that route seen again; the
 map stays. A new route is kept in whichever direction places it.
+Up to 6 routes; when full, the unplaced route found longest ago makes room,
+placed ones never do (the graph is built from them): with all placed, a new
+route is not added and MAP says "layout full". On a loaded layout, two laps
+in a row that do not place onto it mean the track was probably rebuilt: MAP
+says "layout changed? RESET" instead of quietly growing a second layout
+(the oval of run 16 driven on the figure 8's saved layout).
 The layout survives sleep and reboots: after every change it is written to
 `/layout.txt` on the SD card (text: the learned gyro scale, then every
 route's pieces; placement and graph are rebuilt on load), and loaded at
