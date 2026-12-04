@@ -50,8 +50,11 @@ void app_reset_tracking() { g_pipe.reset(); }
 
 void app_replay_start(const char* name) {
   if (!sdlog::replay_open(name)) return;
+  // frozen: the run is replayed on the frozen layout (test the locating)
+  const std::string frozen = g_pipe.frozen() ? g_pipe.save_layout() : std::string();
   g_pipe.reset();
   g_settings.apply(g_pipe);  // new thresholds take effect on every replay
+  if (!frozen.empty()) g_pipe.load_layout(frozen);
   snprintf(g_replay.name, sizeof g_replay.name, "%s", name);
   g_replay.active = g_replay.loaded = true;
   g_replay.progress = 0;

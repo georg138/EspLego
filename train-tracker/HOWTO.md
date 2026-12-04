@@ -74,7 +74,23 @@ Details of how each step works are in the [README](README.md).
    switch exit no learned route has driven yet. From then on, the header `on
    track` means the train is located on the layout, however the switches are set.
 
-## 4. If it looks wrong
+## 4. Keep it
+
+- The layout is saved to the SD card after every change and loaded again
+  after sleep or a reboot. MAP shows it at once, with the header
+  `finding...` until the train has been located, usually within a curve or two.
+  The train can be put down anywhere, facing either way.
+- Once the layout is complete, press **FREEZE** on MAP (top right). The layout
+  then stays exactly as it is: laps no longer change it and no new track is
+  drawn. The train is assumed to always be on it, and the dot shows the best
+  guess (a ring while it is still finding the train). Press it again to unfreeze.
+- **RESET** on REC forgets the layout and unfreezes. Do that after rebuilding
+  the track. If you forget, MAP will say `layout changed? RESET` once two laps
+  in a row don't fit the saved layout (not while frozen).
+- With the layout frozen, a replay started on REC runs on the frozen layout.
+  It's a quick way to check how well the train is located.
+
+## 5. If it looks wrong
 
 - **A straight one piece too long or too short, or two swapped:** straights
   beside R40 pieces and switches are only accurate to about ±1 piece. The lap
