@@ -364,6 +364,39 @@ bool GraphLocator::best(float* x, float* y, float* hdg) const {
   return true;
 }
 
+bool GraphLocator::near_track(float x, float y, float hdg, float max_cm, float max_deg) const {
+  const float r2 = max_cm * max_cm;
+  for (const Seg& g : seg_)
+    for (size_t i = 0; i < g.x.size(); i++) {
+      const float dx = g.x[i] - x, dy = g.y[i] - y;
+      if (dx * dx + dy * dy > r2) continue;
+      const float e = std::fabs(wrap180(g.h[i] - hdg));
+      if (e < max_deg || e > 180 - max_deg) return true;
+    }
+  return false;
+}
+
+bool GraphLocator::nearest(float x, float y, float hdg, float max_cm, float max_deg, float* px,
+                           float* py, float* ph, float* pk) const {
+  float best = max_cm * max_cm;
+  bool hit = false;
+  for (const Seg& g : seg_)
+    for (size_t i = 0; i < g.x.size(); i++) {
+      const float dx = g.x[i] - x, dy = g.y[i] - y, d2 = dx * dx + dy * dy;
+      if (d2 >= best) continue;
+      const float e = std::fabs(wrap180(g.h[i] - hdg));
+      const bool fwd = e < max_deg, back = e > 180 - max_deg;
+      if (!fwd && !back) continue;
+      best = d2;
+      hit = true;
+      *px = g.x[i];
+      *py = g.y[i];
+      *ph = fwd ? g.h[i] : wrap180(g.h[i] + 180);
+      *pk = fwd ? g.k[i] : -g.k[i];
+    }
+  return hit;
+}
+
 int GraphLocator::best_run() const {
   if (hyp_.empty()) return -1;
   return seg_[hyp_[0].seg].run;

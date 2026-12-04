@@ -61,6 +61,16 @@ class GraphLocator {
   // Best hypothesis: layout frame pose, and the run it is on (-1: in a switch).
   bool best(float* x, float* y, float* hdg) const;
   int best_run() const;
+  // The best hypothesis's heading offset: gyro heading = track heading + this.
+  float best_offset() const { return hyp_.empty() ? 0.0f : hyp_[0].offset; }
+  // Is there track within max_cm of (x, y), running along hdg (either way,
+  // +-max_deg)? Layout frame.
+  bool near_track(float x, float y, float hdg, float max_cm, float max_deg) const;
+  // The nearest point of track to (x, y) running along hdg (either way,
+  // +-max_deg), within max_cm: its pose (heading turned to travel along hdg)
+  // and curvature (deg/cm, left +, for that direction of travel).
+  bool nearest(float x, float y, float hdg, float max_cm, float max_deg, float* px, float* py,
+               float* ph, float* k) const;
   const std::vector<Hyp>& hypotheses() const { return hyp_; }
 
  private:

@@ -4,6 +4,7 @@
 
 #include "lap_finder.h"
 #include "lap_stats.h"
+#include "new_track.h"
 #include "graph_locator.h"
 #include "track_layout.h"
 #include "track_map.h"
@@ -36,6 +37,7 @@ class Pipeline {
   TrackMap map;  // the last found lap laid out as pieces, rebuilt on every lap
   TrackLayout layout;  // every lap found so far, combined where they share curves
   GraphLocator gloc;   // the train on the layout's track graph, by its heading
+  NewTrack fresh;      // track driven off the known graph, before a lap has it
   // Where the train is on the map now; false while there is no map or the
   // current curve does not fit it.
   bool train_on_map(float* x, float* y, float* hdg_deg) const;

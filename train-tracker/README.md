@@ -7,6 +7,8 @@ whose diverging branch starts with a 22.5 deg R40 kink; no magnets or markers)
 and to tell where the train is. Plain PlatformIO + Arduino + M5Unified, no
 ESPHome, nothing shared with the rest of this repo. MIT licensed.
 
+Setting up a new layout (which pieces and shapes work): [HOWTO.md](HOWTO.md).
+
 **This is Phase 1: record IMU data and show, on the device's own screen,
 whether curves, R40 vs R56 and the switch kink are clearly detectable.** Learning
 the layout and the position (phases 2-4) come only if the numbers below say go.
@@ -282,6 +284,29 @@ combinations never driven as a lap. Simulated figure 8 learned from the
 switching lap only, then driven in any order: sure and right throughout.
 Run 22 replayed twice (the graph known in the second pass): sure 99 % of
 the time, on the right loop in every big curve.
+New track, drawn as soon as the train leaves the known track
+(`lib/tracking/new_track`), long before a lap through it is found and placed
+(run 22: the lower loop shares no curve with the upper one, so no lap places
+it until the switching laps). One pose by dead reckoning (gyro heading minus
+the locator's offset, the speed in curves, x1.12 on straights), held on
+track: on the graph's track it is put back onto the nearest track running
+its way each step, and in curves the heading moves it along, so it stays
+right where the locator, after a reseed, is not sure yet; when the locator is
+sure and agrees (smoothed heading within 16 deg) its pose is taken. A heading
+that stays off the track's (a switch's other route: 20-40 deg) starts a
+trail of points, free dead reckoning. It ends back on known track (60 cm
+near it, its way) or comes round to its own start: an unknown loop, followed
+from then on like track (its straights also correct the heading offset, laps
+one way round let the gyro drift). Leaving known track the drawn loops are
+tried first and the other way round, so the figure 8 with one loop known is
+followed lap after lap and the other loop drawn once. Trails under 60 cm are
+noise; one neither closing nor rejoining within 6 m is dropped (dead
+reckoning lost). After a graph rebuild a trail is dropped when 80 % of its
+points lie within 30 cm of the graph's track (dead reckoning leaves it
+10-25 cm off the placed track). MAP
+draws them thin (header "new track", the dot on them). Run 22: the lower
+loop drawn from 1 s after the train left the upper loop, 54 of its 57 points within
+25 cm of where the switching laps later place it.
 Following the train across switches: after every curve the last up to 24
 curves driven are matched against every known route (cyclic, backwards from
 the newest; the pipeline keeps them itself, the lap finder drops its own on

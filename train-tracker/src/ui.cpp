@@ -421,7 +421,9 @@ void draw_map() {
   // a switch is thrown), else on the repeating lap.
   const int loc = g_pipe.located_route();
   const bool on_graph = g_pipe.gloc.sure();
-  if (F.found()) snprintf(b, sizeof b, "MAP  x%d", F.repeats());
+  const NewTrack& N = g_pipe.fresh;
+  if (N.off()) snprintf(b, sizeof b, "MAP  new track");
+  else if (F.found()) snprintf(b, sizeof b, "MAP  x%d", F.repeats());
   else snprintf(b, sizeof b, on_graph ? "MAP  on track" : loc >= 0 ? "MAP  on route" : "MAP  off lap");
   header(b);
 
@@ -430,8 +432,12 @@ void draw_map() {
   const TrackLayout& L = g_pipe.layout;
   const int cur = loc >= 0 ? loc : L.find(M);
   // the layout (graph) when there is more than one route or a switch
-  const bool combined = cur >= 0 && L.routes()[cur].placed &&
-                        (L.placed_count() > 1 || !L.graph().switches().empty());
+  // track driven off the graph so far (new_cm), drawn on the layout too
+  bool trails = false;
+  for (const auto& t : N.trails()) trails |= t.new_cm >= 60.0f || t.closed;
+  const bool combined = (trails && L.placed_count() > 0) ||
+                        (cur >= 0 && L.routes()[cur].placed &&
+                         (L.placed_count() > 1 || !L.graph().switches().empty()));
   // drawn alone: the located route's map, else this lap's
   const TrackMap& alone = loc >= 0 ? L.routes()[loc].map : M;
   // point of element i of a route's map (or this lap's, r < 0), display frame
@@ -441,8 +447,17 @@ void draw_map() {
     if (r >= 0) L.to_display(r, mx, my, mh, x, y, h);
     else *x = mx, *y = my, *h = mh;
   };
-  const float bx0 = combined ? L.min_x() : alone.min_x(), bx1 = combined ? L.max_x() : alone.max_x();
-  const float by0 = combined ? L.min_y() : alone.min_y(), by1 = combined ? L.max_y() : alone.max_y();
+  float bx0 = combined ? L.min_x() : alone.min_x(), bx1 = combined ? L.max_x() : alone.max_x();
+  float by0 = combined ? L.min_y() : alone.min_y(), by1 = combined ? L.max_y() : alone.max_y();
+  if (combined && trails)
+    for (const auto& t : N.trails())
+      for (const auto& q : t.pts) {
+        if (q.known) continue;
+        float dx, dy, dh;
+        L.layout_to_display(q.x, q.y, q.h, &dx, &dy, &dh);
+        bx0 = std::min(bx0, dx), bx1 = std::max(bx1, dx);
+        by0 = std::min(by0, dy), by1 = std::max(by1, dy);
+      }
 
   // fit into the area between header and footer, same scale both ways
   constexpr int X0 = 8, Y0 = 44, X1 = W - 8, Y1 = NAV_Y - 22;
@@ -491,6 +506,27 @@ void draw_map() {
       L.layout_to_display(w.x, w.y, 0, &dx, &dy, &dh);
       cv.fillCircle(sx(dx), sy(dy), 3, YELLOW);
     }
+    // new track, not in the graph yet: thin, as driven (dead reckoning)
+    for (const auto& t : N.trails()) {
+      if (t.new_cm < 60.0f && !t.closed) continue;
+      for (size_t i = 1; i < t.pts.size(); i++) {
+        const auto& a = t.pts[i - 1];
+        const auto& c = t.pts[i];
+        if (a.known && c.known) continue;
+        float ax, ay, cx, cy, dh;
+        L.layout_to_display(a.x, a.y, a.h, &ax, &ay, &dh);
+        L.layout_to_display(c.x, c.y, c.h, &cx, &cy, &dh);
+        cv.drawLine(sx(ax), sy(ay), sx(cx), sy(cy), kKind[c.kind]);
+      }
+      if (t.closed && t.pts.size() > 1) {  // its loop closed
+        float ax, ay, cx, cy, dh;
+        const auto& a = t.pts.back();
+        const auto& c = t.pts[t.loop_from];
+        L.layout_to_display(a.x, a.y, a.h, &ax, &ay, &dh);
+        L.layout_to_display(c.x, c.y, c.h, &cx, &cy, &dh);
+        cv.drawLine(sx(ax), sy(ay), sx(cx), sy(cy), kKind[c.kind]);
+      }
+    }
   } else {
     draw_route(-1, alone);
   }
@@ -499,13 +535,22 @@ void draw_map() {
   // else on the route its recent curves match, else on the repeating lap.
   float tx, ty, th;
   bool on;
-  if (combined && on_graph && g_pipe.gloc.best(&tx, &ty, &th)) {
+  if (combined && N.off() && N.pose(&tx, &ty, &th)) {  // on new track
     L.layout_to_display(tx, ty, th, &tx, &ty, &th);
+    on = true;
+  } else if (combined && on_graph && g_pipe.gloc.best(&tx, &ty, &th)) {
+    L.layout_to_display(tx, ty, th, &tx, &ty, &th);
+    on = true;
+  } else if (combined && N.state() == NewTrack::KNOWN && N.pose(&tx, &ty, &th)) {
+    L.layout_to_display(tx, ty, th, &tx, &ty, &th);  // the locator unsure: kept on track
     on = true;
   } else {
     on = loc >= 0 ? g_pipe.train_on_route(&tx, &ty, &th)
                   : F.found() && g_pipe.train_on_map(&tx, &ty, &th);
-    if (on && combined) L.to_display(cur, tx, ty, th, &tx, &ty, &th);
+    if (on && combined) {
+      if (cur >= 0 && L.routes()[cur].placed) L.to_display(cur, tx, ty, th, &tx, &ty, &th);
+      else on = false;  // a route not placed in the layout drawn
+    }
   }
   if (on) {
     const float r = th * 3.14159265f / 180.0f;

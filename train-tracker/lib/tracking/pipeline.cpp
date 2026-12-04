@@ -207,6 +207,7 @@ void Pipeline::reset() {
   map.clear();
   layout.clear();
   gloc.reset();
+  fresh.reset();
   loc_route_ = loc_curve_ = -1;
   recent_.clear();
   have_last_ = false;
@@ -238,6 +239,11 @@ void Pipeline::feed(const Sample& s) {
                 st == SegType::STRAIGHT ? 0 : (st == SegType::CURVE_L ? 1 : -1),
                 yaw.yaw_rate_raw_dps());
   gloc.update(dt, yaw.heading_deg(), curve_speed_cms_, !yaw.stationary());
+  {
+    uint8_t kind = TrackGraph::STRAIGHT;
+    if (st != SegType::STRAIGHT) kind = live_radius(nullptr) == Radius::R56 ? TrackGraph::R56 : TrackGraph::R40;
+    fresh.update(dt, yaw.heading_deg(), curve_speed_cms_, kind, !yaw.stationary(), gloc);
+  }
 
   Segment out;
   while (seg.pop(out)) {
@@ -257,6 +263,7 @@ void Pipeline::feed(const Sample& s) {
         if (map.build(lapfind)) {
           layout.add(map, lapfind.laps());
           gloc.set_graph(layout.graph());
+          fresh.recheck(gloc);
         }
       }
       recent_.push_back(*lapfind.newest());
