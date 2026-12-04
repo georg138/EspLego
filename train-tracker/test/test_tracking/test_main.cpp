@@ -1153,6 +1153,64 @@ void test_layout_saved_and_reloaded() {
   TEST_ASSERT_EQUAL(3, int(b.layout.routes().size()));
 }
 
+// The same route driven the other way round, or read slightly differently
+// (a curve misread), is the route already known, not a new one.
+void test_layout_knows_reversed_and_misread_routes() {
+  Pipeline a;
+  std::vector<Segment> v;
+  replay_into(a, "run_022.csv", &v);
+  TrackLayout& L = a.layout;
+  const int n = int(L.routes().size());
+  TEST_ASSERT_EQUAL(3, n);
+  for (int r = 0; r < n; r++) {
+    const TrackMap m = L.routes()[r].map;
+    TrackMap rev, back;
+    m.reversed(&rev);
+    rev.reversed(&back);
+    TEST_ASSERT_EQUAL_STRING(TrackLayout::signature(m).c_str(), TrackLayout::signature(back).c_str());
+    // the reversed lap closes like the original
+    float x0, y0, h0, x1, y1, h1;
+    rev.point_at(0, 0, &x0, &y0, &h0);
+    rev.point_at(int(rev.elems().size()) - 1, 1, &x1, &y1, &h1);
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, m.closure_cm(), std::hypot(x1 - x0, y1 - y0));
+    const int seen = L.routes()[r].seen;
+    L.add(rev, 1000 + r);
+    TEST_ASSERT_EQUAL(n, int(L.routes().size()));
+    TEST_ASSERT_EQUAL(seen + 1, L.routes()[r].seen);
+  }
+  // a misread: a one-piece curve read as a kink or not (same track, other
+  // reading); routes without one (the lower loop: two half circles) skipped
+  int tried = 0;
+  for (int r = 0; r < n; r++) {
+    std::string t;
+    L.routes()[r].map.save(&t);
+    size_t pos = 0;
+    bool done = false;
+    while (!done && (pos = t.find("\ne 1 ", pos)) != std::string::npos) {
+      // "e curve wide kink ..." : flip kink of a curve that is no switch
+      int c, w, k, sw, pr, tr, pieces;
+      if (sscanf(t.c_str() + pos + 1, "e %d %d %d %d %d %d %d", &c, &w, &k, &sw, &pr, &tr, &pieces) == 7 &&
+          !sw && !pr && pieces == 1) {
+        const size_t at = pos + 1 + 6;  // "e 1 w " -> kink digit
+        t[at] = k ? '0' : '1';
+        done = true;
+      }
+      pos += 1;
+    }
+    if (!done) continue;
+    ++tried;
+    TrackMap mis;
+    const char* q = t.c_str();
+    TEST_ASSERT_TRUE(mis.load(&q));
+    TEST_ASSERT_TRUE(TrackLayout::signature(mis) != L.routes()[r].sig);
+    L.add(mis, 2000 + r);
+    char msg[64];
+    snprintf(msg, sizeof msg, "route %d misread added as a new route", r);
+    TEST_ASSERT_EQUAL_MESSAGE(n, int(L.routes().size()), msg);
+  }
+  TEST_ASSERT_TRUE(tried >= 2);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1201,5 +1259,6 @@ int main() {
   RUN_TEST(test_graph_locator_follows_any_switching);
   RUN_TEST(test_new_track_drawn_before_lap);
   RUN_TEST(test_layout_saved_and_reloaded);
+  RUN_TEST(test_layout_knows_reversed_and_misread_routes);
   return UNITY_END();
 }

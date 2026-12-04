@@ -64,24 +64,53 @@ int TrackLayout::placed_count() const {
 
 void TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   if (!m.valid()) return;
-  const int i = find(m);
+  int i = find(m);
   if (i >= 0) {
     r_[i].map = m;
     r_[i].stamp = stamp;
-  } else {
-    if (int(r_.size()) >= p_.max_routes) {
-      // drop the route found longest ago (never the reference while it is in use)
-      int old = 0;
-      for (int k = 1; k < int(r_.size()); k++)
-        if (r_[k].stamp < r_[old].stamp) old = k;
-      r_.erase(r_.begin() + old);
-    }
-    Route r;
-    r.map = m;
-    r.sig = signature(m);
-    r.stamp = stamp;
-    r_.push_back(r);
+    ++r_[i].seen;
+    rebuild();
+    return;
   }
+  TrackMap rev;
+  m.reversed(&rev);
+  i = find(rev);
+  if (i >= 0) {  // driven the other way round: the map stays as it was
+    r_[i].stamp = stamp;
+    ++r_[i].seen;
+    return;
+  }
+  // a new reading: placed (either way round), on a route's track already?
+  const TrackMap* keep = &m;
+  const TrackMap* const variants[] = {&m, &rev};
+  bool placed = false;
+  for (const TrackMap* v : variants) {
+    Route b;
+    b.map = *v;
+    // onto each route in turn: lying on the very route it was placed by
+    for (int ai = 0; ai < int(r_.size()); ai++) {
+      if (!r_[ai].placed || !place(b, r_[ai])) continue;
+      if (!placed) keep = v;  // the first direction that places it
+      placed = true;
+      if (lies_on(b, ai)) {
+        r_[ai].stamp = stamp;
+        ++r_[ai].seen;
+        return;
+      }
+    }
+  }
+  if (int(r_.size()) >= p_.max_routes) {
+    // drop the route found longest ago (never the reference while it is in use)
+    int old = 0;
+    for (int k = 1; k < int(r_.size()); k++)
+      if (r_[k].stamp < r_[old].stamp) old = k;
+    r_.erase(r_.begin() + old);
+  }
+  Route r;
+  r.map = *keep;
+  r.sig = signature(*keep);
+  r.stamp = stamp;
+  r_.push_back(r);
   rebuild();
 }
 
@@ -315,6 +344,43 @@ void TrackLayout::merge() {
   }
 }
 
+bool TrackLayout::lies_on(const Route& b, int ri) const {
+  // b's track every merge_step_cm, layout frame
+  struct P { float x, y, h; };
+  auto sample = [&](const Route& r, std::vector<P>* out) {
+    const auto& E = r.map.elems();
+    for (int i = 0; i < int(E.size()); i++) {
+      if (E[i].len_cm <= 0) continue;
+      const int n = std::max(1, int(std::ceil(E[i].len_cm / p_.merge_step_cm)));
+      for (int k = 0; k < n; k++) {
+        float x, y, h;
+        r.map.point_at(i, float(k) / n, &x, &y, &h);
+        out->push_back({r.c * x - r.s * y + r.tx, r.s * x + r.c * y + r.ty,
+                        h + std::atan2(r.s, r.c) / kRad});
+      }
+    }
+  };
+  std::vector<P> pb;
+  sample(b, &pb);
+  if (pb.empty()) return false;
+  {
+    std::vector<P> pa;
+    sample(r_[ri], &pa);
+    int on = 0;
+    for (const P& q : pb)
+      for (const P& o : pa) {
+        if (std::fabs(o.x - q.x) > p_.on_cm || std::fabs(o.y - q.y) > p_.on_cm) continue;
+        float dh = std::fmod(std::fabs(o.h - q.h), 360.0f);
+        dh = std::min(dh, 360.0f - dh);
+        if (std::hypot(o.x - q.x, o.y - q.y) <= p_.on_cm && dh <= p_.merge_deg) {
+          ++on;
+          break;
+        }
+      }
+    return on >= p_.on_share * pb.size();
+  }
+}
+
 // "layout 1 <routes>", then per route "route <stamp>" and its map.
 std::string TrackLayout::save() const {
   std::string out;
@@ -322,7 +388,7 @@ std::string TrackLayout::save() const {
   snprintf(b, sizeof b, "layout 1 %d\n", int(r_.size()));
   out += b;
   for (const Route& r : r_) {
-    snprintf(b, sizeof b, "route %u\n", unsigned(r.stamp));
+    snprintf(b, sizeof b, "route %u %d\n", unsigned(r.stamp), r.seen);
     out += b;
     r.map.save(&out);
   }
@@ -339,8 +405,9 @@ bool TrackLayout::load(const std::string& text) {
   p += used;
   for (int i = 0; i < n; i++) {
     unsigned stamp = 0;
+    int seen = 1;
     used = 0;
-    if (sscanf(p, "route %u\n%n", &stamp, &used) != 1 || used <= 0) {
+    if (sscanf(p, "route %u %d\n%n", &stamp, &seen, &used) != 2 || used <= 0) {
       clear();
       return false;
     }
@@ -352,6 +419,7 @@ bool TrackLayout::load(const std::string& text) {
     }
     r.sig = signature(r.map);
     r.stamp = stamp;
+    r.seen = seen;
     r_.push_back(r);
   }
   rebuild();

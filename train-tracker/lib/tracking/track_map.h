@@ -77,6 +77,10 @@ class TrackMap {
   // Point and heading at fraction t (0..1) of element i.
   void point_at(int i, float t, float* x, float* y, float* hdg_deg) const;
 
+  // The same lap driven the other way round: elements in reverse order,
+  // turns negated, switches facing <-> trailing.
+  void reversed(TrackMap* out) const;
+
   // Text form (a saved layout): appended to out; load reads it from *p and
   // moves *p past it. Positions are recomputed, not stored.
   void save(std::string* out) const;

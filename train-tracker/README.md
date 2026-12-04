@@ -284,6 +284,13 @@ combinations never driven as a lap. Simulated figure 8 learned from the
 switching lap only, then driven in any order: sure and right throughout.
 Run 22 replayed twice (the graph known in the second pass): sure 99 % of
 the time, on the right loop in every big curve.
+A lap read differently from every route known is not taken as a new one
+at once: read reversed (turns mirrored, order reversed, switches facing <->
+trailing) it may be a known route driven the other way round, and placed
+onto each route in turn it may lie on that route's track (95 % of it within
+15 cm, the same way): a misread (a one-piece curve read as a kink or not, a
+straight a piece off). Either only counts as that route seen again; the
+map stays. A new route is kept in whichever direction places it.
 The layout survives sleep and reboots: after every change it is written to
 `/layout.txt` on the SD card (text: the learned gyro scale, then every
 route's pieces; placement and graph are rebuilt on load), and loaded at
