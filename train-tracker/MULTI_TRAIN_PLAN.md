@@ -203,7 +203,10 @@ If A2 is chosen:
   - Costs the port: on the City hub, port B (the headlight). The headlight could hang off the 5 V through a resistor and stay always on.
   - Node and hub switch off together.
   - Not possible on the Duplo base, which has no ports.
-  - The hub's 3.3 V sensor pin (pin 4) is **not** enough: peaks of 300 mA or more would brown the node out.
+  - The hub's 3.3 V sensor pin (pin 4): the voltage fits (the S3-Matrix's 3V3 pin bypasses its regulator), but it is meant for LEGO sensors, probably a few tens of mA; no published limit.
+    - With Wi-Fi/ESP-NOW (≈100 mA average, 300–350 mA bursts): brownouts.
+    - With BLE only (A2: ≈40–60 mA, bursts ≈100–130 mA): maybe, with 470–1000 µF on 3V3.
+    - Test first: is pin 4 live without a recognised device on the ID pins? Does it hold 3.3 V into 33 Ω (≈100 mA) briefly?
 - **C2: A USB power bank in a wagon** (lipstick size, ≈2600 mAh). Needs an "always on"/low-current mode, or it switches off below ≈50 mA.
 - **C3: A small LiPo + a 5 V boost board** (the S3-Matrix has no charger). Needs soldering; M5Stack's battery bases don't fit this board.
 
