@@ -3,7 +3,7 @@
 ## Context
 Today a CoreS3 rides on one train and does everything itself: IMU, mapping, locating and the UI.
 The user wants:
-- up to 4 trains, each carrying only a cheap IMU node (M5Stack AtomS3R: ESP32-S3 + BMI270, the same IMU as the CoreS3) that streams raw IMU data;
+- up to 4 trains, each carrying only a cheap IMU node that streams raw IMU data: a Waveshare ESP32-S3-Matrix (€9.90 at BerryBase; ESP32-S3 + QMI8658C IMU, 25×25 mm);
 - a stationary CoreS3 coordinator that runs the tracking for every train, shows them all on one map, drives switch servos and runs schedules;
 - remote speed control and collision avoidance, sent over ESP-NOW to the ESPHome controller, which keeps the BLE links, knobs and power scaling.
 
@@ -11,7 +11,7 @@ Branch `train-tracking`. New code lives under `train-tracker/` (it becomes the h
 
 ## Architecture
 ```
-AtomS3R x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)--> ESPHome controller --BLE--> hubs
+S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)--> ESPHome controller --BLE--> hubs
                                        |  per train: Pipeline (shared layout)       <-- status (speed, connected, battery)
                                        |  servos (switches), MAP/TRAINS/SCHED UI
 ```
@@ -51,13 +51,30 @@ AtomS3R x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)-
   - the layout is learned once, both trains are located, and neither disturbs the other;
   - a lap from train B adds a route train A then locates on.
 
-### 2. Train node firmware (AtomS3R)
-- New env `atoms3r` in `train-tracker/platformio.ini` with `build_src_filter = +<node/>`. New `src/node/main.cpp`:
-  - BMI270 at 200 Hz, configured as in `src/imu_task.cpp`. Factor the register setup into a shared helper.
+### 2. Train node firmware (Waveshare ESP32-S3-Matrix, QMI8658C)
+- New env `s3matrix` in `train-tracker/platformio.ini` (board `esp32-s3-devkitc-1`, 4 MB flash, 2 MB PSRAM), with `build_src_filter = +<node/>`. New `src/node/`:
+  - **`qmi8658.{h,cpp}`**: a small own I2C driver.
+    - Reset, then 6DOF mode with gyro and accel at 224.2 Hz, the nearest rate to 200 Hz. The pipeline uses timestamps, so the exact rate doesn't matter.
+    - Gyro ±512 dps: an R40 at 40 cm/s is about 70 dps, which leaves headroom for bumps with finer resolution than the CoreS3's ±2000.
+    - Accel ±4 g.
+    - Read through the FIFO, or on data-ready by polling its status register, the same scheme as `src/imu_task.cpp`.
+    - No hidden offsets; bias stays with the coordinator's `YawFilter`.
+  - **An `Imu` interface:** `begin`/`read(Sample)`. The QMI8658 driver now, a BMI270 one later (the CoreS3 code as reference) if the QMI8658 disappoints.
   - Batching into `link::Imu`, ESP-NOW unicast to the coordinator.
   - Finding the coordinator: the MAC learned from its broadcast `Beacon`, then remembered in NVS.
-  - The LED shows link/no-link; Wi-Fi STA + ArduinoOTA as in `src/net.cpp` (hostname `esplego-node-<mac4>`).
-- Power: always on in this phase. A 5 V power bank or a LiPo base, to be chosen by the user. Sleep on long stillness comes later.
+  - Wi-Fi STA + ArduinoOTA as in `src/net.cpp` (hostname `esplego-node-<mac4>`).
+  - **LED matrix:** one dim pixel for link status, the rest off. A lit matrix heats the board, and gyro bias drifts with temperature.
+- **Axes:** the board may be mounted in any orientation. The coordinator's `YawFilter` already finds the vertical axis from gravity, as on the CoreS3 (screen up or down); check this for edge mounting too.
+- Power: always on in this phase (see C). Sleep on long stillness comes later.
+
+### 2a. IMU check before buying more (one board)
+- Mount the S3-Matrix and the CoreS3 on the same car and record the same run with both: the node streams to a second CoreS3 or a laptop logger, the CoreS3 records itself.
+- Replay both through the pipeline (host tests). Compare:
+  - gyro noise and bias drift while standing still and over 10 min;
+  - curves recognised and their radius;
+  - lap closure;
+  - the learned gyro scale.
+- **Pass:** the same layout comes out, and on a saved layout it is located like the CoreS3. Otherwise fall back to a BMI270 board (Atom Matrix v1.1 €19.00 / AtomS3R €20.50).
 
 ### 3. Coordinator firmware (CoreS3, new env `coordinator`)
 - **Receiving:**
@@ -130,10 +147,9 @@ AtomS3R x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)-
   - new `lib/coord/`
 - **CoreS3 firmware:**
   - `src/main.cpp` and `src/ui.cpp` (coordinator mode, train selector, TRAINS/SWITCH/SCHED screens)
-  - `src/imu_task.cpp` (shared BMI270 setup)
   - `src/servo.cpp`
-- **Train node:** new `src/node/`.
-- **Build and docs:** `platformio.ini` (envs `atoms3r`, `coordinator`); README and HOWTO.
+- **Train node:** new `src/node/` (`qmi8658.{h,cpp}`, `main.cpp`).
+- **Build and docs:** `platformio.ini` (envs `s3matrix`, `coordinator`); README and HOWTO.
 - **ESPHome controller:**
   - `external_components/lwp3_hub/number/lwp3_motor_number.{h,cpp}` (auto/cap/timeout)
   - new `esphome/common/espnow.yaml`, included by both top-level configs
@@ -142,11 +158,12 @@ AtomS3R x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)-
 ## Verification
 - **Every phase:**
   - `pio test -e native` passes;
-  - `pio run -e cores3 -e coordinator -e atoms3r` builds;
+  - `pio run -e cores3 -e coordinator -e s3matrix` builds;
   - `esphome compile esphome/train-controller-dev.yaml`.
 - **Phase 0:** feed time measured on the device, numbers reported.
+- **Phase 2a:** the IMU comparison above.
 - **Phase 2/3:**
-  - one AtomS3R on a train: the coordinator shows rate ≈200 Hz and loss < 1%;
+  - one S3-Matrix on a train: the coordinator shows rate ≈200 Hz and loss < 1%;
   - MAP learns the layout like the onboard tracker did;
   - a recording replays to the same result.
 - **Phase 4:**
@@ -179,17 +196,28 @@ If A2 is chosen:
 - **B2: BLE.** Advised against: the controller already holds 5 hub connections plus scanning, and the scan window had to be tuned for dropouts. A dropped link stops trains in AUTO.
 - **B3: HTTP to the ESPHome web_server REST API.** No new controller code, but latency is higher, and a timeout or stop needs the controller to notice the silence (still a small change).
 
-### C. Powering the AtomS3R on the train
+### C. Powering the train node (5 V via USB-C or the 5V pin)
 - **C1: From the LEGO hub's port output.**
-  - The circuit: port pins 1/2 at 100% (≈9 V from 6×AA) → bridge rectifier → ≈100 µF → buck converter to 5 V (Mini-360/MP1584) → the AtomS3R's 5 V. It draws ≈60–90 mA at 9 V.
+  - The circuit: port pins 1/2 at 100% (≈9 V from 6×AA) → bridge rectifier → ≈100 µF → buck converter to 5 V (Mini-360/MP1584) → the node's 5 V. It draws ≈60–90 mA at 9 V.
   - The adapter must present the ID of the LEGO light (88005) on pins 5/6, otherwise the hub doesn't power the port. Measure an original first.
   - Costs the port: on the City hub, port B (the headlight). The headlight could hang off the 5 V through a resistor and stay always on.
   - Node and hub switch off together.
   - Not possible on the Duplo base, which has no ports.
   - The hub's 3.3 V sensor pin (pin 4) is **not** enough: peaks of 300 mA or more would brown the node out.
 - **C2: A USB power bank in a wagon** (lipstick size, ≈2600 mAh). Needs an "always on"/low-current mode, or it switches off below ≈50 mA.
-- **C3: M5Stack Atomic battery base.** ≈200 mAh: about 1.5 h with Wi-Fi, more with BLE (A2).
+- **C3: A small LiPo + a 5 V boost board** (the S3-Matrix has no charger). Needs soldering; M5Stack's battery bases don't fit this board.
 
-### D. Smaller open points
+### D. Train board (chosen: Waveshare ESP32-S3-Matrix)
+BerryBase prices, 2026-12:
+
+| Board | IMU | Price | Note |
+|---|---|---|---|
+| **Waveshare ESP32-S3-Matrix** (chosen) | QMI8658C | €9.90 | Cheapest. Different IMU from the CoreS3: phase 2a. |
+| M5Stack Atom Matrix v1.1 | BMI270 | €19.00 | Fallback, same IMU as the CoreS3; classic ESP32. Older versions have the MPU6886. |
+| M5Stack AtomS3R | BMI270 + BMM150 | €20.50 | Fallback, same IMU; ESP32-S3. |
+| M5Stack M5Capsule | BMI270 | €24.90 | 250 mAh battery built in. |
+| Seeed XIAO ESP32-C3 + IMU breakout | — | €7.90 + breakout | Soldering. BerryBase's cheap breakouts are MPU6050 (noisier). |
+
+### E. Smaller open points
 - Sleep/wake of the nodes (on stillness, or commanded by the coordinator).
 - Straight-length factor (×1.12) per train; per-node calibration may be needed.
