@@ -156,6 +156,40 @@ AtomS3R x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)-
 - **Phase 5:** host sim tests; then two trains on one loop at different speeds, and the faster one keeps its distance.
 - **Phase 6/7:** the servo throws on SWITCH; a shuttle schedule runs 10 cycles unattended.
 
-## Open (to decide while building)
-- Power for the AtomS3R on the train (power bank vs LiPo base), and sleep/wake.
+## Alternatives to decide on
+
+### A. Radio link: train node → coordinator
+| | A1: ESP-NOW (as planned above) | A2: BLE |
+|---|---|---|
+| Bandwidth (≈3 KB/s per train, 4 trains) | fine, 25 packets/s × 230 B | fine: 4 connections on the S3 (max 9), notifications every 10–15 ms |
+| Loss | a few retries, then dropped; the plan repeats each batch once | link layer retransmits; no loss while connected |
+| Node power | Wi-Fi power save must be off: ≈100 mA or more | ≈30–50 mA |
+| Setup | every device a Wi-Fi station on the AP's channel | pairing by MAC, no Wi-Fi network needed |
+| Node OTA | ArduinoOTA over Wi-Fi, as today | Wi-Fi off normally; the coordinator sends "OTA mode", the node joins Wi-Fi for ArduinoOTA (BLE OTA is slow and would need writing) |
+| Coordinator radio | ESP-NOW only | BLE central (4 nodes) + Wi-Fi/ESP-NOW to the controller, sharing one radio by time-slicing: measure |
+| Range | larger | 10–20 m indoors, enough |
+
+If A2 is chosen:
+- In `link::Imu`, drop the repeated previous batch; BLE resends lost packets itself.
+- The node becomes a NimBLE peripheral with one notify characteristic, and the coordinator a central that connects to known MACs.
+- Phase 0 also measures the BLE + ESP-NOW coexistence on the CoreS3.
+
+### B. Link: coordinator → ESPHome controller
+- **B1: ESP-NOW (recommended, as planned).** The controller's Wi-Fi is on anyway, so it leaves the BLE side alone. Both ends are on mains power.
+- **B2: BLE.** Advised against: the controller already holds 5 hub connections plus scanning, and the scan window had to be tuned for dropouts. A dropped link stops trains in AUTO.
+- **B3: HTTP to the ESPHome web_server REST API.** No new controller code, but latency is higher, and a timeout or stop needs the controller to notice the silence (still a small change).
+
+### C. Powering the AtomS3R on the train
+- **C1: From the LEGO hub's port output.**
+  - The circuit: port pins 1/2 at 100% (≈9 V from 6×AA) → bridge rectifier → ≈100 µF → buck converter to 5 V (Mini-360/MP1584) → the AtomS3R's 5 V. It draws ≈60–90 mA at 9 V.
+  - The adapter must present the ID of the LEGO light (88005) on pins 5/6, otherwise the hub doesn't power the port. Measure an original first.
+  - Costs the port: on the City hub, port B (the headlight). The headlight could hang off the 5 V through a resistor and stay always on.
+  - Node and hub switch off together.
+  - Not possible on the Duplo base, which has no ports.
+  - The hub's 3.3 V sensor pin (pin 4) is **not** enough: peaks of 300 mA or more would brown the node out.
+- **C2: A USB power bank in a wagon** (lipstick size, ≈2600 mAh). Needs an "always on"/low-current mode, or it switches off below ≈50 mA.
+- **C3: M5Stack Atomic battery base.** ≈200 mAh: about 1.5 h with Wi-Fi, more with BLE (A2).
+
+### D. Smaller open points
+- Sleep/wake of the nodes (on stillness, or commanded by the coordinator).
 - Straight-length factor (×1.12) per train; per-node calibration may be needed.
