@@ -66,6 +66,19 @@ class Pipeline {
   bool frozen() const { return frozen_; }
   // Laps used so far to learn yaw.scale() (gyro scale correction).
   int scale_laps() const { return scale_laps_; }
+  // A station (layout frame) the train stops at in AUTO (saved with the
+  // layout, cleared by reset()).
+  bool has_station() const { return station_; }
+  float station_x() const { return st_x_; }
+  float station_y() const { return st_y_; }
+  void set_station(float x, float y);
+  void clear_station();
+  // Signed distance along the track to the station: + ahead, - just passed
+  // (the nearer of the two). False when the locator is not sure or the
+  // station is not on the track near enough.
+  bool station_distance(float* d) const;
+  // The train's speed in curves (cm/s), 0 until a curve showed it.
+  float curve_speed() const { return curve_speed_cms_; }
 
   const std::deque<Segment>& segments() const { return segments_; }
   uint32_t segment_count() const { return seg_total_; }
@@ -81,6 +94,8 @@ class Pipeline {
 
  private:
   uint32_t layout_version_ = 0;
+  bool station_ = false;
+  float st_x_ = 0, st_y_ = 0;
   bool layout_loaded_ = false;
   bool frozen_ = false;
   int unplaced_laps_ = 0;  // laps found in a row that did not place onto the layout

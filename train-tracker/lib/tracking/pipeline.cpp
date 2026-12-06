@@ -195,7 +195,35 @@ void Pipeline::locate() {
 std::string Pipeline::save_layout() const {
   char b[64];
   snprintf(b, sizeof b, "gyro %.5f %d\nfrozen %d\n", yaw.scale(), scale_laps_, frozen_ ? 1 : 0);
-  return b + layout.save();
+  std::string out = b;
+  if (station_) {
+    snprintf(b, sizeof b, "station %.1f %.1f\n", st_x_, st_y_);
+    out += b;
+  }
+  return out + layout.save();
+}
+
+void Pipeline::set_station(float x, float y) {
+  station_ = true;
+  st_x_ = x;
+  st_y_ = y;
+  ++layout_version_;
+}
+
+void Pipeline::clear_station() {
+  if (!station_) return;
+  station_ = false;
+  ++layout_version_;
+}
+
+bool Pipeline::station_distance(float* d) const {
+  if (!station_ || !gloc.sure()) return false;
+  float a = 0, b = 0;
+  const bool ha = gloc.distance_to(st_x_, st_y_, +1, 2000.0f, &a);
+  const bool hb = gloc.distance_to(st_x_, st_y_, -1, 100.0f, &b);
+  if (!ha && !hb) return false;
+  *d = !hb || (ha && a <= b) ? a : -b;
+  return true;
 }
 
 void Pipeline::set_frozen(bool f) {
@@ -221,7 +249,14 @@ bool Pipeline::load_layout(const std::string& text) {
   used = 0;
   const bool have_fz = sscanf(p, "frozen %d\n%n", &fz, &used) == 1 && used > 0;
   if (have_fz) p += used;
+  float sx = 0, sy = 0;
+  used = 0;
+  const bool have_st = sscanf(p, "station %f %f\n%n", &sx, &sy, &used) == 2 && used > 0;
+  if (have_st) p += used;
   if (!layout.load(p)) return false;
+  station_ = have_st;
+  st_x_ = sx;
+  st_y_ = sy;
   frozen_ = have_fz && fz && layout.placed_count() > 0;
   gloc.reset();
   gloc.set_graph(layout.graph());
@@ -254,6 +289,7 @@ void Pipeline::reset() {
   ++layout_version_;
   layout_loaded_ = false;
   frozen_ = false;
+  station_ = false;
   unplaced_laps_ = 0;
   last_add_ = TrackLayout::REFRESHED;
   loc_route_ = loc_curve_ = -1;

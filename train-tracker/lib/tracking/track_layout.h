@@ -75,6 +75,8 @@ class TrackLayout {
   int find(const TrackMap& m) const;
   // Point of the layout frame in the display frame.
   void layout_to_display(float x, float y, float hdg, float* dx, float* dy, float* dhdg) const;
+  // ... and back.
+  void display_to_layout(float dx, float dy, float* x, float* y) const;
   // Point of route r's map (its own frame) in the display frame.
   void to_display(int r, float x, float y, float hdg, float* dx, float* dy, float* dhdg) const;
   const std::vector<Line>& merged() const { return merged_; }

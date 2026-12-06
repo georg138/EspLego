@@ -15,6 +15,7 @@
 #include "segmenter.h"
 #include "sim.h"
 #include "spsc_ring.h"
+#include "station_stop.h"
 #include "yaw_filter.h"
 
 using namespace tracking;
@@ -1276,6 +1277,89 @@ void test_frozen_layout() {
   TEST_ASSERT_FALSE(c.frozen());
 }
 
+
+void test_station_distance_on_run_022() {
+  Pipeline a;
+  std::vector<Segment> v;
+  replay_into(a, "run_022.csv", &v);
+  a.set_frozen(true);
+  // the station: where the train is (sure) half way through a replay
+  Pipeline b;
+  TEST_ASSERT_TRUE(b.load_layout(a.save_layout()));
+  float sx = 0, sy = 0;
+  bool got = false;
+  int n = 0;
+  std::vector<Segment> w;
+  replay_into(b, "run_022.csv", &w, [&](const Pipeline& q) {
+    float h;
+    if (++n > 20000 && !got && q.gloc.sure() && q.gloc.best(&sx, &sy, &h)) got = true;
+  });
+  TEST_ASSERT_TRUE(got);
+  Pipeline c;
+  TEST_ASSERT_TRUE(c.load_layout(a.save_layout()));
+  c.set_station(sx, sy);
+  Pipeline d;  // saved with the layout
+  TEST_ASSERT_TRUE(d.load_layout(c.save_layout()));
+  TEST_ASSERT_TRUE(d.has_station());
+  TEST_ASSERT_FLOAT_WITHIN(0.1f, sx, d.station_x());
+  // replayed again: the distance counts down as the train runs towards it
+  float last = 0;
+  bool have_last = false;
+  int down = 0, up = 0, near = 0, passed = 0, k = 0;
+  std::vector<Segment> u;
+  replay_into(d, "run_022.csv", &u, [&](const Pipeline& q) {
+    if (++k % 50) return;  // every 0.25 s
+    float dist;
+    if (!q.station_distance(&dist)) {
+      have_last = false;
+      return;
+    }
+    if (std::fabs(dist) < 10) ++near;
+    if (have_last && last > 0 && last < 30 && dist < 0) ++passed;
+    if (have_last && std::fabs(dist - last) < 60 && std::fabs(dist - last) > 0.5f) {
+      if (dist < last) ++down;
+      else ++up;
+    }
+    last = dist;
+    have_last = true;
+  });
+  printf("station: down %d up %d near %d passed %d\n", down, up, near, passed);
+  TEST_ASSERT_GREATER_THAN(0, near);
+  TEST_ASSERT_GREATER_THAN(0, passed);
+  TEST_ASSERT_GREATER_THAN(9 * up, down);
+}
+
+void test_station_stop_learns_coasting() {
+  // a train on a 1000 cm loop: 1 % = 1 cm/s, coasting at 20 cm/s^2
+  StationStop st;
+  float x = 0, v = 0;
+  const float station = 500, dt = 0.01f;
+  int stops = 0;
+  float last_err = 99;
+  for (int i = 0; i < 200 * 100; i++) {
+    float d = std::fmod(station - x + 1000.0f, 1000.0f);
+    if (d > 900) d -= 1000;  // just passed: negative
+    const int tgt = st.update(dt, true, d, v < 0.5f, 40);
+    if (tgt > 0) v = float(tgt);
+    else v = std::max(0.0f, v - 20 * dt);
+    x = std::fmod(x + v * dt, 1000.0f);
+    if (st.stops() > stops) {
+      stops = st.stops();
+      last_err = st.last_error_cm();
+    }
+  }
+  printf("station stop: %d stops, last error %.1f cm, coast %.1f cm\n", stops, last_err, st.coast_cm());
+  TEST_ASSERT_GREATER_OR_EQUAL(4, stops);
+  TEST_ASSERT_FLOAT_WITHIN(1.5f, 0.0f, last_err);
+  TEST_ASSERT_FLOAT_WITHIN(1.5f, 15.0f * 15.0f / 40.0f, st.coast_cm());
+  // unsure while approaching: crawls, then gives up and cruises on
+  StationStop u;
+  TEST_ASSERT_EQUAL(40, u.update(dt, true, 300, false, 40));
+  TEST_ASSERT_LESS_THAN(40, u.update(dt, true, 40, false, 40));
+  TEST_ASSERT_EQUAL(15, u.update(dt, false, 0, false, 40));
+  TEST_ASSERT_EQUAL(40, u.update(3.0f, false, 0, false, 40));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1327,5 +1411,7 @@ int main() {
   RUN_TEST(test_layout_knows_reversed_and_misread_routes);
   RUN_TEST(test_layout_mismatch_and_full);
   RUN_TEST(test_frozen_layout);
+  RUN_TEST(test_station_distance_on_run_022);
+  RUN_TEST(test_station_stop_learns_coasting);
   return UNITY_END();
 }

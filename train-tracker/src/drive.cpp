@@ -33,7 +33,10 @@ volatile bool g_rx_new = false;
 // main loop
 trainlink::HubState g_hub;
 bool g_auto = false;
+bool g_held = false;
 int g_target = 0;
+tracking::StationStop g_stop;
+uint32_t g_prog_ms = 0;
 uint16_t g_seq = 0;
 uint32_t g_next_send = 0;
 uint32_t g_knob_ms = 0;
@@ -114,6 +117,20 @@ void loop() {
       }
     }
   }
+  // the station program
+  const float dt = g_prog_ms ? (now - g_prog_ms) / 1000.0f : 0.0f;
+  g_prog_ms = now;
+  if (station_program()) {
+    float d = 0;
+    const bool have = g_pipe.station_distance(&d);
+    const int t = g_stop.update(dt, have, d, g_pipe.yaw.stationary(), g_settings.cruise);
+    if (t != g_target) {
+      g_target = t;
+      g_next_send = 0;
+    }
+  } else {
+    g_stop.reset();
+  }
   if (int32_t(now - g_next_send) >= 0) {
     g_next_send = now + trainlink::kSpeedPeriodMs;
     send();
@@ -126,6 +143,7 @@ const trainlink::HubState& hub() { return g_hub; }
 void set_auto(bool on) {
   if (on && !g_auto) g_target = linked() && g_hub.connected ? g_hub.effective : 0;
   g_auto = on;
+  g_held = false;
   g_next_send = 0;  // now
 }
 
@@ -133,12 +151,20 @@ bool is_auto() { return g_auto; }
 
 void set_target(int v) {
   if (!g_auto) set_auto(true);
-  g_target = std::max(-100, std::min(100, v));
-  g_next_send = 0;
+  g_held = false;
+  const int t = std::max(-100, std::min(100, v));
+  if (t != g_target) g_next_send = 0;
+  g_target = t;
 }
 
 int target() { return g_target; }
-void stop() { set_target(0); }
+void stop() {
+  set_target(0);
+  g_held = true;
+}
+bool held() { return g_held; }
+bool station_program() { return g_auto && !g_held && g_pipe.has_station() && !g_replay.loaded; }
+const tracking::StationStop& station() { return g_stop; }
 bool knob_took_over() { return g_knob_ms && millis() - g_knob_ms < kKnobShowMs; }
 
 }  // namespace drive

@@ -79,6 +79,12 @@ class GraphLocator {
   bool nearest(float x, float y, float hdg, float max_cm, float max_deg, float* px, float* py,
                float* ph, float* k) const;
   const std::vector<Hyp>& hypotheses() const { return hyp_; }
+  // Distance along the track from the best place to the track point nearest
+  // (x, y) (within snap_cm): sign +1 ahead (the way the train runs), -1
+  // behind. At switches every branch is followed and the nearest counts
+  // (the switch setting is not known). False if none within max_cm.
+  bool distance_to(float x, float y, int sign, float max_cm, float* d,
+                   float snap_cm = 25.0f) const;
 
  private:
   struct Seg {

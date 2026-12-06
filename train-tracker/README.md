@@ -114,6 +114,16 @@ firmware), over ESP-NOW on the Wi-Fi channel:
 
 The controller is found from its status broadcast; nothing to pair.
 
+**Station:** on a frozen layout, a **long press** on the map puts a station
+(green square) on the nearest track; a long press on it removes it. It is saved
+with the layout. In AUTO the train then runs a program: cruise at the cruise
+speed (**-**/**+** change it, saved), slow to a crawl over the last 60 cm, cut
+the power where it coasts to the station (learned from each stop: the error is
+the distance left at standstill), wait 10 s (`WAIT 7s`), go on. Only while the
+locator is sure (unsure while approaching: it cruises on and tries next lap).
+At switches the nearest branch counts, so put the station away from switches.
+**STOP** holds the train at 0 until AUTO or +/- again.
+
 ## What is where
 
 - `lib/tracking/` pure C++17, no Arduino: `yaw_filter` (bias calibration while

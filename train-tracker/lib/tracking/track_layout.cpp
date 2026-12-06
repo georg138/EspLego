@@ -231,6 +231,12 @@ void TrackLayout::layout_to_display(float x, float y, float hdg, float* dx, floa
   *dhdg = hdg + rot_ / kRad;
 }
 
+void TrackLayout::display_to_layout(float dx, float dy, float* x, float* y) const {
+  const float c = std::cos(rot_), s = std::sin(rot_);
+  *x = c * dx + s * dy;
+  *y = -s * dx + c * dy;
+}
+
 void TrackLayout::to_display(int r, float x, float y, float hdg, float* dx, float* dy,
                              float* dhdg) const {
   const Route& R = r_[r];

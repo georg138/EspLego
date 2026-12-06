@@ -409,6 +409,10 @@ void draw_lap() {
 // ---- Map ----
 
 constexpr R FREEZE_BTN{W - 70, 44, 66, 22};
+// the map's screen transform at the last draw (a long press sets the station)
+float g_map_ox = 0, g_map_oy = 0, g_map_k = 0;
+bool g_map_ok = false;
+int g_map_y0 = 0, g_map_y1 = 0;
 // driving through the knob controller (src/drive): a strip above the footer
 constexpr int DRV_Y = NAV_Y - 46;
 constexpr R DRV_HUB{4, DRV_Y, 36, 22}, DRV_MINUS{44, DRV_Y, 34, 22}, DRV_STOP{82, DRV_Y, 48, 22},
@@ -433,6 +437,15 @@ void draw_drive() {
   } else if (!h.connected) {
     snprintf(b, sizeof b, "hub %d off", g_settings.drive_hub);
     put(x, y, b, GREY);
+  } else if (drive::station_program()) {
+    const auto& st = drive::station();
+    switch (st.state()) {
+      case StationStop::CRUISE: snprintf(b, sizeof b, "stn %d>%d%%", g_settings.cruise, h.effective); break;
+      case StationStop::APPROACH:
+      case StationStop::STOPPING: snprintf(b, sizeof b, "stopping %d%%", h.effective); break;
+      case StationStop::WAIT: snprintf(b, sizeof b, "WAIT %ds", int(st.wait_left_s() + 0.5f)); break;
+    }
+    put(x, y, b, st.state() == StationStop::WAIT ? GREEN : CYAN);
   } else {
     if (drive::is_auto()) snprintf(b, sizeof b, "%d>%d%%", drive::target(), h.effective);
     else snprintf(b, sizeof b, "knob %d%%", h.effective);
@@ -515,6 +528,12 @@ void draw_map() {
   const float oy = Y0 + ((Y1 - Y0) - h * k) / 2 + by1 * k;  // y up -> screen down
   auto sx = [&](float x) { return int(std::lround(ox + x * k)); };
   auto sy = [&](float y) { return int(std::lround(oy - y * k)); };
+  g_map_ok = combined;
+  g_map_ox = ox;
+  g_map_oy = oy;
+  g_map_k = k;
+  g_map_y0 = Y0;
+  g_map_y1 = Y1;
 
   auto draw_route = [&](int r, const TrackMap& m) {
     const auto& E = m.elems();
@@ -604,6 +623,13 @@ void draw_map() {
       if (cur >= 0 && L.routes()[cur].placed) L.to_display(cur, tx, ty, th, &tx, &ty, &th);
       else on = false;  // a route not placed in the layout drawn
     }
+  }
+  // the station: a green square (long press on the frozen map sets / clears it)
+  if (combined && g_pipe.has_station()) {
+    float dx, dy, dh;
+    L.layout_to_display(g_pipe.station_x(), g_pipe.station_y(), 0, &dx, &dy, &dh);
+    cv.fillRect(sx(dx) - 5, sy(dy) - 5, 10, 10, GREEN);
+    cv.drawRect(sx(dx) - 5, sy(dy) - 5, 10, 10, BLACK);
   }
   if (on) {
     const float r = th * 3.14159265f / 180.0f;
@@ -880,10 +906,32 @@ void drive_touch(int x, int y) {
     return;
   }
   if (!drive::linked() || !drive::hub().connected) return;
+  if (drive::station_program() && (DRV_MINUS.in(x, y) || DRV_PLUS.in(x, y))) {
+    // the station program drives: -/+ change its cruise speed
+    g_settings.cruise = std::max(5, std::min(100, g_settings.cruise + (DRV_PLUS.in(x, y) ? 5 : -5)));
+    app_settings_changed();
+    return;
+  }
   if (DRV_STOP.in(x, y)) drive::stop();
   else if (DRV_MINUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) - 5);
   else if (DRV_PLUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) + 5);
   else if (DRV_AUTO.in(x, y)) drive::set_auto(!drive::is_auto());
+}
+
+// Long press on the frozen map: the station at the nearest track point, or
+// cleared when pressed near it.
+void map_hold(int x, int y) {
+  if (!g_map_ok || !g_pipe.frozen() || g_map_k <= 0 || y < g_map_y0 || y > g_map_y1) return;
+  if (FREEZE_BTN.in(x, y)) return;
+  float lx, ly;
+  g_pipe.layout.display_to_layout((x - g_map_ox) / g_map_k, (g_map_oy - y) / g_map_k, &lx, &ly);
+  const float near = std::max(15.0f, 12.0f / g_map_k);  // ~12 px
+  if (g_pipe.has_station() && std::hypot(lx - g_pipe.station_x(), ly - g_pipe.station_y()) < near) {
+    g_pipe.clear_station();
+    return;
+  }
+  float px, py, ph, k;
+  if (g_pipe.gloc.nearest(lx, ly, 0, near * 2, 90, &px, &py, &ph, &k)) g_pipe.set_station(px, py);
 }
 
 void touch(int x, int y) {
@@ -994,6 +1042,7 @@ void update() {
   tag_link();
   const auto t = M5.Touch.getDetail();
   if (t.wasPressed()) touch(t.x, t.y);
+  if (t.wasHold() && scr == S_MAP) map_hold(t.x, t.y);
 
   const uint32_t now = millis();
   if (now - last_draw < kFrameMs) return;

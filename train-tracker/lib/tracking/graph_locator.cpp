@@ -402,6 +402,59 @@ bool GraphLocator::nearest(float x, float y, float hdg, float max_cm, float max_
   return hit;
 }
 
+bool GraphLocator::distance_to(float x, float y, int sign, float max_cm, float* d,
+                               float snap_cm) const {
+  if (hyp_.empty()) return false;
+  // the target on each segment that passes near it
+  std::vector<float> at(seg_.size(), -1.0f);
+  bool any = false;
+  for (size_t i = 0; i < seg_.size(); i++) {
+    const Seg& g = seg_[i];
+    float best = snap_cm * snap_cm;
+    for (size_t j = 0; j < g.x.size(); j++) {
+      const float dx = g.x[j] - x, dy = g.y[j] - y, d2 = dx * dx + dy * dy;
+      if (d2 < best) {
+        best = d2;
+        at[i] = std::min(float(j), g.len);
+        any = true;
+      }
+    }
+  }
+  if (!any) return false;
+  const Hyp& h = hyp_[0];
+  float found = max_cm;
+  bool hit = false;
+  std::vector<std::pair<int, int>> nx;
+  // depth-first over the branches, by distance
+  struct W {
+    int seg, dir;
+    float s, acc;
+    int depth;
+  };
+  std::vector<W> stack{{h.seg, h.dir * sign, h.s, 0.0f, 0}};
+  while (!stack.empty()) {
+    const W w = stack.back();
+    stack.pop_back();
+    const Seg& g = seg_[w.seg];
+    if (at[w.seg] >= 0) {
+      float delta = (at[w.seg] - w.s) * w.dir;
+      if (g.loop && delta < 0) delta += g.len;
+      if (delta >= 0 && w.acc + delta < found) {
+        found = w.acc + delta;
+        hit = true;
+      }
+    }
+    if (g.loop || w.depth >= 16) continue;
+    const float acc = w.acc + (w.dir > 0 ? g.len - w.s : w.s);
+    if (acc >= found) continue;
+    next(w.seg, w.dir > 0 ? g.n1 : g.n0, &nx);
+    for (const auto& o : nx)
+      stack.push_back({o.first, o.second, o.second > 0 ? 0.0f : seg_[o.first].len, acc, w.depth + 1});
+  }
+  if (hit) *d = found;
+  return hit;
+}
+
 int GraphLocator::best_run() const {
   if (hyp_.empty()) return -1;
   return seg_[hyp_[0].seg].run;
