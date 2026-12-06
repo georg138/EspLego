@@ -346,6 +346,11 @@ to be on it, so the dot is always the graph locator's best place (a ring
 while it is not sure yet, header "frozen, finding..." / "frozen, on
 track"). Saved with the layout; RESET unfreezes. A replay started while
 frozen runs on the frozen layout (to test the locating with recordings).
+CLEAR (MAP, under FREEZE) deletes everything the map learned: laps,
+routes, layout, drawn new track, station, freeze, also the saved
+`/layout.txt`. Tap it, then again within 3 s (it reads `SURE?`). Unlike
+RESET it keeps the gyro calibration and the learned gyro scale, so a new
+layout is learned right away.
 The layout survives sleep and reboots: after every change it is written to
 `/layout.txt` on the SD card (text: the learned gyro scale, then every
 route's pieces; placement and graph are rebuilt on load), and loaded at

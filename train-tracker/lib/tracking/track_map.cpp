@@ -261,15 +261,37 @@ bool TrackMap::build(const LapFinder& f) {
     sum += sg * c->pieces;
   }
   const std::vector<int> measured_pieces(pieces);
+  // A curve between two kinks turning the other way is the junction (two
+  // switches' S-bends): it reads more than it turns, so it is the one to
+  // lose a piece, even when another curve fits its count worse. Driven the
+  // other way round (run 26) the switch's back-bend eats the start of the
+  // R56 behind it, which then reads short and would wrongly lose one.
+  auto junction = [&](int j) {
+    const LapFinder::Curve* c = f.lap_curve(j);
+    const LapFinder::Curve* cp = f.lap_curve((j + p - 1) % p);
+    const LapFinder::Curve* cn = f.lap_curve((j + 1) % p);
+    return p >= 3 && !c->kink && c->pieces >= 2 && cp->kink && cn->kink && cp->type != c->type &&
+           cn->type != c->type;
+  };
   for (int guard = 0; guard < 4 && sum != 16 * f.turns(); guard++) {
     const int dir = sum < 16 * f.turns() ? 1 : -1;  // more left / more right
+    // losing a piece (turning against dir) from the junction comes first, once
+    auto first = [&](int k) {
+      const int sg = f.lap_curve(k)->type == SegType::CURVE_L ? 1 : -1;
+      return sg != dir && junction(k) && pieces[k] == measured_pieces[k];
+    };
     int best = -1;
     for (int j = 0; j < p; j++) {
       const LapFinder::Curve* c = f.lap_curve(j);
       if (c->kink) continue;
       const int sg = c->type == SegType::CURVE_L ? 1 : -1;
       if (pieces[j] <= 1 && sg != dir) continue;  // would vanish
-      if (best < 0 || resid[j] * dir > resid[best] * dir) best = j;
+      if (best < 0) {
+        best = j;
+        continue;
+      }
+      const bool fj = first(j), fb = first(best);
+      if ((fj && !fb) || (fj == fb && resid[j] * dir > resid[best] * dir)) best = j;
     }
     if (best < 0) break;
     const int sg = f.lap_curve(best)->type == SegType::CURVE_L ? 1 : -1;

@@ -46,6 +46,7 @@ class NewTrack {
     float pos_gain = 2.0f, max_slide_cms = 100.0f, curve_deg_cm = 0.8f;
     float sync_cm = 50.0f;     // the locator (sure, agreeing) this near: take its pose
     float resync_s = 3.0f;     // ...farther, but sure and agreeing this long: take it too
+    float same_way_deg = 60.0f;  // ...only when its heading offset is ours this near
     float rejoin_cm = 60.0f;   // NEW: this long near known track, its way: back on it
     float rejoin_near_cm = 15.0f, rejoin_deg = 12.0f;
     float loop_offset_gain = 0.3f;  // 1/s

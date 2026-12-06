@@ -1489,6 +1489,70 @@ void test_switch_distance_on_run_022() {
   TEST_ASSERT_GREATER_THAN(9 * up, down);
 }
 
+
+// Run 26: the figure 8 of run 22 driven the other way round: the upper loop
+// (clockwise now), then the lower one. The junction's piece must come off
+// the junction (not the R56 behind it, which reads short now), so the lap
+// closes; the lower loop is drawn once, beside the junction away from the
+// R56, and followed there, not taken for the upper loop driven backwards.
+void test_figure8_reversed_run_026() {
+  Pipeline p;
+  std::vector<Segment> v;
+  uint32_t ll = 0;
+  float worst = 0;
+  int upper = 0, lower = 0;
+  float r56_y = 0;  // the R56's side of the junction (sign of its y)
+  bool loop_side_ok = true, followed = false;
+  size_t max_trails = 0;
+  replay_into(p, "run_026.csv", &v, [&](const Pipeline& q) {
+    const double t = q.last_t_us() / 1e6 - 1.5;
+    if (q.lapfind.laps() != ll) {
+      ll = q.lapfind.laps();
+      worst = std::max(worst, q.map.closure_cm());
+      if (q.lapfind.period() == 6) {
+        ++upper;
+        TEST_ASSERT_EQUAL_STRING("L1k R2 L1k R8 R4 R4 ", TrackLayout::signature(q.map).c_str());
+        for (const auto& e : q.map.elems())
+          if (e.curve && e.wide) r56_y = e.y - 50;  // it runs away from y = 0 on that side
+      } else if (q.lapfind.period() == 2) {
+        ++lower;
+      }
+    }
+    if (t > 46 && t < 79) {  // on the lower loop (the train stops at ~80 s)
+      max_trails = std::max(max_trails, q.fresh.trails().size());
+      float x, y, h;
+      if (q.fresh.off() && q.fresh.pose(&x, &y, &h) && std::fabs(x - 60) < 40 && std::fabs(y) > 40 &&
+          (y > 0) == (r56_y > 0))
+        loop_side_ok = false;  // drawn over the upper loop's R56
+      if (q.fresh.state() == NewTrack::LOOP) followed = true;
+      // no stops planned from a look-alike place while off the graph
+      float d;
+      if (q.fresh.off()) TEST_ASSERT_FALSE(q.station_distance(&d));
+    }
+  });
+  printf("run 26: upper %d lower %d laps, worst closure %.1f cm, trails %d, followed %d\n", upper,
+         lower, worst, int(max_trails), followed);
+  TEST_ASSERT_GREATER_OR_EQUAL(2, upper);
+  TEST_ASSERT_GREATER_OR_EQUAL(3, lower);
+  TEST_ASSERT_TRUE(worst < 1.0f);
+  TEST_ASSERT_TRUE(followed);
+  TEST_ASSERT_EQUAL_INT(1, int(max_trails));
+  TEST_ASSERT_TRUE(loop_side_ok);
+  // MAP's CLEAR: the map is gone (also from the saved text), the gyro
+  // calibration stays
+  const uint32_t ver = p.layout_version();
+  p.clear_map();
+  TEST_ASSERT_TRUE(p.layout_version() != ver);  // saved again (empty)
+  TEST_ASSERT_FALSE(p.map.valid());
+  TEST_ASSERT_EQUAL_INT(0, int(p.layout.routes().size()));
+  TEST_ASSERT_EQUAL_INT(0, int(p.fresh.trails().size()));
+  TEST_ASSERT_FALSE(p.gloc.valid());
+  TEST_ASSERT_TRUE(p.yaw.calibrated());
+  Pipeline q;
+  q.load_layout(p.save_layout());
+  TEST_ASSERT_EQUAL_INT(0, int(q.layout.routes().size()));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1544,5 +1608,6 @@ int main() {
   RUN_TEST(test_station_stop_learns_coasting);
   RUN_TEST(test_stops_before_switches);
   RUN_TEST(test_switch_distance_on_run_022);
+  RUN_TEST(test_figure8_reversed_run_026);
   return UNITY_END();
 }

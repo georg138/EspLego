@@ -164,6 +164,11 @@ void NewTrack::update(float dt, float heading, float curve_speed, uint8_t kind, 
     const float e = wrap180(heading - g.best_offset() - bh);
     lerr_ = sync_for_ > 0 || st_ == NONE ? lerr_ + (e - lerr_) * std::min(1.0f, dt / p_.agree_tau_s) : e;
     agree = std::fabs(lerr_) < p_.agree_deg;
+    // ...and it runs the way we do: its heading offset can absorb a half
+    // turn (the track driven backwards fits the gyro too: back at the figure
+    // 8's junction from the other loop, run 26), but the train cannot turn
+    // round, so ours knows the way it travels
+    if (st_ != NONE && std::fabs(wrap180(g.best_offset() - off_)) > p_.same_way_deg) agree = false;
   }
   const bool near = std::hypot(bx - x_, by - y_) < p_.sync_cm;
   sync_for_ = agree ? sync_for_ + dt : 0;

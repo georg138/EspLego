@@ -25,6 +25,9 @@ class Pipeline : public StopSource {
   static constexpr size_t kMaxSegments = 40;
 
   void reset();  // clears all results, keeps parameters, expected kinks, lap mode
+  // Forgets the map only: laps, routes, layout, drawn new track, station,
+  // freeze. Keeps the gyro calibration, its learned scale and the curves.
+  void clear_map();
   void feed(const Sample& s);
   // Radius of the curve in progress: the accel estimate when valid, else the
   // segmenter's turn-rate clusters.

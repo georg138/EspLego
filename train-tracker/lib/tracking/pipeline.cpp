@@ -217,7 +217,9 @@ void Pipeline::clear_station() {
 }
 
 bool Pipeline::station_distance(float* d) const {
-  if (!station_ || !gloc.sure()) return false;
+  // off the graph (track only drawn so far): the locator's sure place is a
+  // look-alike on known track (run 26: the figure 8's other loop)
+  if (!station_ || !gloc.sure() || fresh.off()) return false;
   float a = 0, b = 0;
   const bool ha = gloc.distance_to(st_x_, st_y_, +1, 2000.0f, &a);
   const bool hb = gloc.distance_to(st_x_, st_y_, -1, 100.0f, &b);
@@ -227,7 +229,7 @@ bool Pipeline::station_distance(float* d) const {
 }
 
 bool Pipeline::next_stop(const StopRules& r, int skip_key, float* d, int* key) const {
-  if (!gloc.sure()) return false;
+  if (!gloc.sure() || fresh.off()) return false;
   bool have = false;
   float best = 0;
   float ds = 0;
@@ -249,7 +251,7 @@ bool Pipeline::next_stop(const StopRules& r, int skip_key, float* d, int* key) c
 }
 
 bool Pipeline::stop_distance(const StopRules& r, int key, float* d) const {
-  if (!gloc.sure() || key < 0) return false;
+  if (!gloc.sure() || fresh.off() || key < 0) return false;
   if (key == kStationKey) return r.station && station_distance(d);
   const bool facing = key % 3 == 0;
   if (!(facing ? r.split : r.trail)) return false;
@@ -307,6 +309,24 @@ Radius Pipeline::live_radius(bool* certain) const {
     return radius.live_cm() < split ? Radius::R40 : Radius::R56;
   }
   return seg.live_radius(certain);
+}
+
+void Pipeline::clear_map() {
+  lapfind.reset();
+  lapfind_laps_ = 0;
+  map.clear();
+  layout.clear();
+  gloc.reset();
+  fresh.reset();
+  ++layout_version_;
+  layout_loaded_ = false;
+  frozen_ = false;
+  station_ = false;
+  unplaced_laps_ = 0;
+  last_add_ = TrackLayout::REFRESHED;
+  loc_route_ = loc_curve_ = -1;
+  recent_.clear();
+  have_last_ = false;
 }
 
 void Pipeline::reset() {

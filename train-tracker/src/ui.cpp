@@ -408,7 +408,10 @@ void draw_lap() {
 
 // ---- Map ----
 
-constexpr R FREEZE_BTN{W - 70, 44, 66, 22};
+constexpr R FREEZE_BTN{W - 70, 44, 66, 22}, CLEAR_BTN{W - 70, 70, 66, 22};
+// CLEAR asks once: a second tap within this deletes the map
+constexpr uint32_t kClearConfirmMs = 3000;
+uint32_t g_clear_ms = 0;
 // the map's screen transform at the last draw (a long press sets the station)
 float g_map_ox = 0, g_map_oy = 0, g_map_k = 0;
 bool g_map_ok = false;
@@ -457,11 +460,14 @@ void draw_drive() {
   }
 }
 
+// Something learned to show (and to CLEAR).
+bool map_shown() { return g_pipe.map.valid() || g_pipe.layout.placed_count() > 0; }
+
 void draw_map() {
   const TrackMap& M = g_pipe.map;
   const LapFinder& F = g_pipe.lapfind;
   char b[64];
-  if (!M.valid() && g_pipe.layout.placed_count() == 0) {
+  if (!map_shown()) {
     header("MAP");
     put(W / 2, 80, "no lap yet", GREY, 1);
     put(W / 2, 100, "drive the same lap twice", GREY, 1);
@@ -661,6 +667,10 @@ void draw_map() {
   }
   if (L.placed_count() > 0)
     button(FREEZE_BTN, g_pipe.frozen() ? "FROZEN" : "FREEZE", g_pipe.frozen() ? BLUE : MID);
+  {
+    const bool ask = g_clear_ms && millis() - g_clear_ms < kClearConfirmMs;
+    button(CLEAR_BTN, ask ? "SURE?" : "CLEAR", ask ? RED : DKRED);
+  }
   if (combined)
     snprintf(b, sizeof b, "%.2f x %.2f m  %d routes  lap %.1f m  gap %.0fcm", w / 100, h / 100,
              L.placed_count(), alone.length_cm() / 100, alone.closure_cm());
@@ -1026,7 +1036,7 @@ void drive_touch(int x, int y) {
 // cleared when pressed near it.
 void map_hold(int x, int y) {
   if (!g_map_ok || !g_pipe.frozen() || g_map_k <= 0 || y < g_map_y0 || y > g_map_y1) return;
-  if (FREEZE_BTN.in(x, y)) return;
+  if (FREEZE_BTN.in(x, y) || CLEAR_BTN.in(x, y)) return;
   float lx, ly;
   g_pipe.layout.display_to_layout((x - g_map_ox) / g_map_k, (g_map_oy - y) / g_map_k, &lx, &ly);
   const float near = std::max(15.0f, 12.0f / g_map_k);  // ~12 px
@@ -1099,7 +1109,15 @@ void touch(int x, int y) {
       auto_touch(x, y);
       break;
     case S_MAP:
-      if (FREEZE_BTN.in(x, y) && g_pipe.layout.placed_count() > 0) g_pipe.set_frozen(!g_pipe.frozen());
+      if (CLEAR_BTN.in(x, y) && map_shown()) {
+        // twice: everything the map learned is deleted (also the saved copy)
+        if (g_clear_ms && millis() - g_clear_ms < kClearConfirmMs) {
+          g_pipe.clear_map();
+          g_clear_ms = 0;
+        } else {
+          g_clear_ms = millis();
+        }
+      } else if (FREEZE_BTN.in(x, y) && g_pipe.layout.placed_count() > 0) g_pipe.set_frozen(!g_pipe.frozen());
       else if (drive::enabled()) drive_touch(x, y);
       break;
     default:
