@@ -11,6 +11,14 @@ namespace lwp3_hub {
 static const char *const TAG = "lwp3_hub.number";
 
 void LWP3MotorNumber::setup() {
+  this->pref_ = global_preferences->make_preference<PowerLimits>(this->get_preference_hash() ^ 0x4C503350UL);
+  PowerLimits saved{};
+  if (!this->light_ && this->pref_.load(&saved) && saved.default_min == this->min_power_default_ &&
+      saved.default_max == this->max_power_default_) {
+    this->min_power_ = std::min<uint8_t>(100, saved.min_power);
+    this->max_power_ = std::min<uint8_t>(100, saved.max_power);
+    ESP_LOGI(TAG, "Port %u power %u..%u%% (restored)", this->port_, this->min_power_, this->max_power_);
+  }
   this->parent_->register_motor(this->port_, this);
   this->publish_state(0);
 }
@@ -31,13 +39,21 @@ void LWP3MotorNumber::set_light_override(int override_value) {
 }
 
 void LWP3MotorNumber::set_power_limits(int min_power, int max_power) {
-  this->min_power_ = static_cast<uint8_t>(std::max(0, std::min(100, min_power)));
-  this->max_power_ = static_cast<uint8_t>(std::max(0, std::min(100, max_power)));
+  const auto new_min = static_cast<uint8_t>(std::max(0, std::min(100, min_power)));
+  const auto new_max = static_cast<uint8_t>(std::max(0, std::min(100, max_power)));
+  if (new_min != this->min_power_ || new_max != this->max_power_) {
+    this->min_power_ = new_min;
+    this->max_power_ = new_max;
+    // Written to flash in batches (flash_write_interval) and before deep sleep.
+    PowerLimits saved{new_min, new_max, this->min_power_default_, this->max_power_default_};
+    this->pref_.save(&saved);
+  }
   ESP_LOGI(TAG, "Port %u power %u..%u%%", this->port_, this->min_power_, this->max_power_);
   this->refresh();
 }
 
 void LWP3MotorNumber::reset() {
+  this->previewing_ = false;
   this->light_override_ = -1;
   this->last_raw_value_ = 0;
   this->last_power_ = 0;
@@ -45,6 +61,7 @@ void LWP3MotorNumber::reset() {
 }
 
 void LWP3MotorNumber::brake() {
+  this->previewing_ = false;
   if (this->light_) {
     this->control(0);
     return;
@@ -55,11 +72,29 @@ void LWP3MotorNumber::brake() {
 }
 
 void LWP3MotorNumber::refresh() {
-  if (this->light_ || this->last_raw_value_ == 0)
+  if (this->light_ || this->previewing_ || this->last_raw_value_ == 0)
     return;
   const int8_t power = this->mapped_power_(this->last_raw_value_);
   if (power != this->last_power_)
     this->send_power_(power);
+}
+
+void LWP3MotorNumber::preview_power(uint8_t pct) {
+  if (this->light_)
+    return;
+  this->previewing_ = true;
+  const int32_t power = std::min<int32_t>(100, this->parent_->scaled_power(pct));
+  this->send_power_(static_cast<int8_t>(this->last_raw_value_ < 0 ? -power : power));
+}
+
+void LWP3MotorNumber::end_preview() {
+  if (!this->previewing_)
+    return;
+  this->previewing_ = false;
+  if (this->last_raw_value_ == 0)
+    this->send_power_(lwp3_protocol::MOTOR_POWER_BRAKE);
+  else
+    this->send_power_(this->mapped_power_(this->last_raw_value_));
 }
 
 int8_t LWP3MotorNumber::mapped_power_(int32_t raw) const {
@@ -91,6 +126,7 @@ void LWP3MotorNumber::control(float value) {
     this->apply_light_();
     return;
   }
+  this->previewing_ = false;
   this->last_raw_value_ = raw;
   // Published optimistically (the hub only confirms later, via command
   // feedback, see LWP3Hub::loop()). The published value is the REQUESTED speed (what

@@ -5,6 +5,7 @@
 #include "esphome/components/number/number.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
 #include "../lwp3_hub.h"
 
 namespace esphome {
@@ -25,8 +26,9 @@ class LWP3MotorNumber : public number::Number, public Component, public Parented
   /// (min_power is a share of the full-battery voltage too).
   void set_max_power(uint8_t max_power) { this->max_power_ = this->max_power_default_ = max_power; }
   /// Change min_power / max_power at runtime (clamped to 0..100, a running
-  /// motor follows at once); reset_power_limits() puts the configured values
-  /// back (the hub calls it on every connect).
+  /// motor follows at once). Saved to flash and restored at boot, unless the
+  /// configured min/max changed since; reset_power_limits() puts the
+  /// configured values back (and saves them).
   void set_power_limits(int min_power, int max_power);
   void reset_power_limits() { this->set_power_limits(this->min_power_default_, this->max_power_default_); }
   uint8_t min_power() const { return this->min_power_; }
@@ -47,6 +49,13 @@ class LWP3MotorNumber : public number::Number, public Component, public Parented
   /// Called by the hub when its battery voltage changed: re-sends a running
   /// motor's power if the new cap changes it.
   void refresh();
+  /// Motor ports only: runs the motor at `pct` (% of the full-battery voltage,
+  /// like min/max_power) in the current request's direction (forward when
+  /// stopped) without changing the requested speed, so a min/max power being
+  /// adjusted can be felt. end_preview() goes back to the requested speed (or
+  /// brakes if it is 0); a new request, brake() or reset() also ends it.
+  void preview_power(uint8_t pct);
+  void end_preview();
 
  protected:
   void control(float value) override;
@@ -61,6 +70,16 @@ class LWP3MotorNumber : public number::Number, public Component, public Parented
   uint8_t max_power_default_{100};  // configured max_power
   int8_t last_power_{0};  // last power sent to a motor port
   bool light_{false};
+  bool previewing_{false};
+  // Saved min/max plus the configured defaults they were set against (a changed
+  // config discards them, see setup()).
+  struct PowerLimits {
+    uint8_t min_power;
+    uint8_t max_power;
+    uint8_t default_min;
+    uint8_t default_max;
+  };
+  ESPPreferenceObject pref_;  // preview_power() active, see end_preview()
   int light_override_{-1};
   // Last requested value: a light port uses it to know whether the hub was
   // asked to move (automatic headlight), a motor port to re-map it in refresh().

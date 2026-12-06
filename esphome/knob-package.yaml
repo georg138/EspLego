@@ -35,7 +35,8 @@
 # puts a port-B headlight back to automatic). While any knob's button is held,
 # turning a knob adjusts the HELD knob's train instead of changing a speed
 # (`adjust_held` in controls.yaml): Knob 1 = headlight, Knob 2 = min power,
-# Knob 3 = max power. Every action restarts the inactivity timer. Waking from deep sleep is NOT
+# Knob 3 = max power; while min/max is adjusted the train runs at that power, and
+# releasing the held button returns it to its speed. Every action restarts the inactivity timer. Waking from deep sleep is NOT
 # done here: the SW pins are the EXT1 wake set (see deep_sleep in controls.yaml
 # and docs/gpio_pinout.md).
 
@@ -144,6 +145,11 @@ binary_sensor:
       - lambda: |-
           if (id(held_knob) == ${knob_index})
             id(held_knob) = 0;
+          // End a min/max power preview (no-op on ports not previewing).
+          id(${hub_id}_port_a)->end_preview();
+          id(${hub_id}_port_b)->end_preview();
+          id(${alt_hub_id}_port_a)->end_preview();
+          id(${alt_hub_id}_port_b)->end_preview();
     # Long press (see header): fires once the button has been held for 3 s.
     on_multi_click:
       - timing:

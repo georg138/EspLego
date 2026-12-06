@@ -92,8 +92,10 @@ root.
   `min_power`..cap (sign kept), so a motor that needs a minimum power to move
   (Duplo: 50) never sits in a dead zone and no direction tracking is needed.
   The cap is `max_power` (70); holding a knob button and turning Knob 2/3 changes that train's
-  min/max at runtime (`set_power_limits()`, `adjust_held` in controls.yaml) until
-  the hub's next connect. Both `min_power` and `max_power` are % of the
+  min/max at runtime (`set_power_limits()`, `adjust_held` in controls.yaml); the
+  values are saved to flash (ESPHome preferences) and restored at boot unless the
+  configured min_power/max_power changed since; while adjusting, the train runs at the min/max being set
+  (`preview_power()`) until the button is released (`end_preview()`). Both `min_power` and `max_power` are % of the
   hub's `battery_full_voltage`: the hub reads its own voltage sensor (io type
   0x0014) and `LWP3Hub::scaled_power()` raises the PWM as the battery drains
   (re-sent via `refresh()`), so a given request keeps giving the same motor

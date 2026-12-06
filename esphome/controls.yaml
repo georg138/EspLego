@@ -304,7 +304,10 @@ script:
   # active hub, Hub 5 instead of Hub 1 when only Hub 5 is connected) by one
   # step per detent: `knob` 1 = headlight brightness (10 % steps, a click puts it
   # back to automatic), 2 = min power, 3 = max power (${knob_step} % steps, both
-  # back to the configured values on the hub's next connect), 4 = nothing.
+  # saved to flash and kept across reconnects/reboots/deep sleep until the configured
+  # min_power/max_power is changed), 4 = nothing.
+  # While min/max power is adjusted the train runs AT that power (preview_power)
+  # until the held button is released (end_preview in knob-package.yaml).
   - id: adjust_held
     mode: queued
     parameters:
@@ -328,8 +331,10 @@ script:
                 p->set_light_override(clamp((int) p->state + dir * 10));
             } else if (knob == 2) {
               p->set_power_limits(std::min<int>(p->max_power(), clamp(p->min_power() + dir * ${knob_step})), p->max_power());
+              p->preview_power(p->min_power());
             } else if (knob == 3) {
               p->set_power_limits(p->min_power(), std::max<int>(p->min_power(), clamp(p->max_power() + dir * ${knob_step})));
+              p->preview_power(p->max_power());
             }
           }
   # Long press of a knob with nothing assigned (see knob-package.yaml).
