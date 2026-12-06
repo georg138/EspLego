@@ -13,6 +13,12 @@ namespace {
 
 constexpr int kHubs = 5;
 constexpr uint32_t kSeenMs = 5000;  // an advertisement this recent: try to connect
+// Scanning in bursts, only while a hub is missing: a running scan takes the
+// radio from Wi-Fi almost entirely (measured: 35-60 % of the coordinator's
+// ESP-NOW frames lost while scanning, whatever the window; none with the scan
+// stopped). A gap of 2.5 s loses at most a few of its 5 Hz frames.
+constexpr uint32_t kScanBurstMs = 500;
+constexpr uint32_t kScanGapMs = 2500;
 
 QueueHandle_t g_q = nullptr;
 std::string g_mac[kHubs];  // lower case, "" = unused
@@ -100,7 +106,22 @@ bool connect(int i) {
 
 void task(void*) {
   NimBLEScan* scan = NimBLEDevice::getScan();
+  uint32_t scan_since = 0, next_scan = 0;
   for (;;) {
+    bool missing = false;
+    for (int i = 0; i < kHubs; i++) {
+      if (!g_mac[i].empty() && !g_conn[i] && allowed(i)) missing = true;
+    }
+    const uint32_t now = millis();
+    if (scan->isScanning()) {
+      if (now - scan_since >= kScanBurstMs) {
+        scan->stop();
+        next_scan = now + kScanGapMs;
+      }
+    } else if (missing && int32_t(now - next_scan) >= 0) {
+      scan->start(0, nullptr, false);
+      scan_since = now;
+    }
     for (int i = 0; i < kHubs; i++) {
       if (g_mac[i].empty() || g_conn[i] || !allowed(i)) continue;
       const uint32_t seen = g_seen_ms[i];
@@ -111,7 +132,6 @@ void task(void*) {
       if (connect(i)) Serial.printf("ble: hub %d ready\n", i + 1);
       else Serial.printf("ble: hub %d connect failed\n", i + 1);
     }
-    if (!scan->isScanning()) scan->start(0, nullptr, false);
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 }

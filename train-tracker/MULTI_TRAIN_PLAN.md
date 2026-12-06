@@ -30,9 +30,24 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
 ## Milestone 1 (now): one CoreS3 = tracker + coordinator, speed via the knob controller
 
 **Status 2026-12-06:** M1–M5 written, host-tested and building (trainlink
-f664298, controller 30bcc08, CoreS3 drive 7a7019d, station 8da74be). Nothing
-run on hardware yet: the spike numbers, the parity list and the on-layout
-checks below are open.
+f664298, controller 30bcc08, CoreS3 drive 7a7019d, station 8da74be).
+On hardware so far (controller flashed by USB, then OTA verified; tracker
+flashed by OTA):
+- The controller finds the AP channel (6) by an active scan probing for the
+  SSID. The SSID is hidden, so a plain scan never lists it.
+- CoreS3 → controller ESP-NOW Speed at 5 Hz, delivery counted from seq gaps:
+  - BLE off: 100 %. BLE on, not scanning: 100 %.
+  - BLE scanning continuously: 35–60 % (whatever the window, 32–160 of 256;
+    coex "prefer Wi-Fi" no help).
+  - Fix: scan in 500 ms bursts every 3 s, only while a hub is missing. 86 %
+    with every hub missing (worst case), gaps ≤ ~0.5 s; no scanning once all
+    hubs are connected.
+
+Open:
+- with hubs on: discovery with burst scans, delivery with 4–5 links, more
+  than 3 links;
+- controller → CoreS3 HubStatus (MAP drive strip);
+- the parity list and the on-layout checks below.
 Only the existing hardware: the CoreS3 riding on the train (as today) and the ESP32 knob controller. No new boards, no servos, no train nodes. The CoreS3 locates its own train, as now, and sets that train's speed through the knob controller.
 
 ```

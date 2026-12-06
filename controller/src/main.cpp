@@ -183,8 +183,9 @@ void loop() {
   }
   if (int32_t(now - g_next_log) >= 0) {
     g_next_log = now + 10000;
-    Serial.printf("hubs %d, ch %u, rx %u, batt %.2f V, auto %d\n", ble::connected_count(),
-                  radio::channel(), unsigned(radio::rx_count()), io::battery_v(), g_panel.any_auto());
+    Serial.printf("hubs %d, ch %u, rx %u/%u, batt %.2f V, auto %d\n", ble::connected_count(),
+                  radio::channel(), unsigned(radio::rx_count()),
+                  unsigned(radio::sent_count()), io::battery_v(), g_panel.any_auto());
   }
   if (g_panel.sleep_now()) {
     delay(100);

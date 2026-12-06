@@ -21,6 +21,8 @@ uint8_t g_coord[6] = {};
 volatile bool g_have_coord = false;
 volatile bool g_learn = false;  // accept the first sender, remember it
 volatile uint32_t g_rx = 0;
+volatile uint32_t g_sent = 0;  // frames the coordinator sent (from its seq numbers)
+uint16_t g_last_seq = 0;
 uint8_t g_channel = 0;
 bool g_scanning = false;
 uint32_t g_next_scan = 0;
@@ -47,6 +49,9 @@ void on_recv(const uint8_t* mac, const uint8_t* data, int len) {
     return;
   }
   g_rx = g_rx + 1;
+  const uint16_t gap = uint16_t(s.seq - g_last_seq);
+  g_sent = g_sent + ((g_rx == 1 || gap > 100) ? 1 : gap);  // first or restarted: count 1
+  g_last_seq = s.seq;
   xQueueSend(g_q, &s, 0);
 }
 
@@ -155,5 +160,6 @@ void start_ota() {
 
 bool ota_mode() { return g_ota; }
 uint32_t rx_count() { return g_rx; }
+uint32_t sent_count() { return g_sent; }
 
 }  // namespace radio

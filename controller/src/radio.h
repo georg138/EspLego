@@ -19,5 +19,7 @@ uint8_t channel();  // 0 = not found yet
 void start_ota();
 bool ota_mode();
 uint32_t rx_count();
+// Speed frames the coordinator sent while we listened (rx_count/sent = delivery).
+uint32_t sent_count();
 
 }  // namespace radio
