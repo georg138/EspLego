@@ -203,6 +203,14 @@ If A2 is chosen:
 - **B2: BLE.** Advised against: the controller already holds 5 hub connections plus scanning, and the scan window had to be tuned for dropouts. A dropped link stops trains in AUTO.
 - **B3: HTTP to the ESPHome web_server REST API.** No new controller code, but latency is higher, and a timeout or stop needs the controller to notice the silence (still a small change).
 
+- **B4: Coordinator owns the hubs; the ESPHome box becomes a knob remote.** For later, if B1 proves unreliable or schedules mean the coordinator drives most of the time.
+  - Coordinator → hubs over BLE (NimBLE-Arduino). Reuse `external_components/lwp3_hub/lwp3_protocol.{h,cpp}`, which is plain C++ (check the license split first: the files under `external_components/` are GPLv3).
+  - The BLE handling must be rewritten: `lwp3_hub.cpp` is built on ESPHome's `ble_client`. Same for the speed mapping, battery scaling, min/max storage, brake and reconnects; the stall reset for the Duplo too.
+  - The ESPHome box keeps its knobs, LEDs and battery with deep sleep, and sends knob turns/presses to the coordinator over ESP-NOW. Its BLE, hub packages and `LWP3MotorNumber` go.
+  - Gains: one place for speed and safety (collision caps act directly on the hubs, nothing to arbitrate between devices); exact power known for the speed model. A lost remote link is harmless.
+  - Costs: rework of proven code; the coordinator's one radio carries BLE to 5 hubs + ESP-NOW from 4 nodes + Wi-Fi next to 4 pipelines (measure); Home Assistant and the web UI go, or come back via MQTT.
+  - Removing ESPHome entirely (knobs on the CoreS3) is not planned: 12 knob lines need an I/O expander, and it loses the handheld remote.
+
 ### C. Powering the train node (5 V via USB-C or the 5V pin)
 - **C1: From the LEGO hub's port output.**
   - The circuit: port pins 1/2 at 100% (≈9 V from 6×AA) → bridge rectifier → ≈100 µF → buck converter to 5 V (Mini-360/MP1584) → the node's 5 V. It draws ≈60–90 mA at 9 V.
