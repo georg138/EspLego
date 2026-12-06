@@ -455,6 +455,47 @@ bool GraphLocator::distance_to(float x, float y, int sign, float max_cm, float* 
   return hit;
 }
 
+bool GraphLocator::distance_to_switch(float max_cm, bool split, bool trail, float min_cm,
+                                      int skip_node, int only_node, float* d, int* node) const {
+  if (hyp_.empty() || (!split && !trail)) return false;
+  const Hyp& h = hyp_[0];
+  float found = max_cm;
+  int hit = -1;
+  std::vector<std::pair<int, int>> nx;
+  struct W {
+    int seg, dir;
+    float s, acc;
+    int depth;
+  };
+  std::vector<W> stack{{h.seg, h.dir, h.s, 0.0f, 0}};
+  while (!stack.empty()) {
+    const W w = stack.back();
+    stack.pop_back();
+    const Seg& g = seg_[w.seg];
+    if (g.loop || w.depth >= 16) continue;
+    const float acc = w.acc + (w.dir > 0 ? g.len - w.s : w.s);
+    if (acc >= found) continue;
+    const int end = w.dir > 0 ? g.n1 : g.n0;
+    if (end < 0) continue;
+    if (g.sw < 0) {  // a run's end: into a switch
+      const bool facing = end % 3 == 0;
+      if ((facing ? split : trail) && end != skip_node && (only_node < 0 || end == only_node) &&
+          acc >= min_cm) {
+        found = acc;
+        hit = end;
+        continue;  // anything beyond is farther
+      }
+    }
+    next(w.seg, end, &nx);
+    for (const auto& o : nx)
+      stack.push_back({o.first, o.second, o.second > 0 ? 0.0f : seg_[o.first].len, acc, w.depth + 1});
+  }
+  if (hit < 0) return false;
+  *d = found;
+  *node = hit;
+  return true;
+}
+
 int GraphLocator::best_run() const {
   if (hyp_.empty()) return -1;
   return seg_[hyp_[0].seg].run;

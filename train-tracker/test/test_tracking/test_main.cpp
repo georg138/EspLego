@@ -1329,35 +1329,164 @@ void test_station_distance_on_run_022() {
   TEST_ASSERT_GREATER_THAN(9 * up, down);
 }
 
-void test_station_stop_learns_coasting() {
-  // a train on a 1000 cm loop: 1 % = 1 cm/s, coasting at 20 cm/s^2
-  StationStop st;
-  float x = 0, v = 0;
-  const float station = 500, dt = 0.01f;
-  int stops = 0;
-  float last_err = 99;
-  for (int i = 0; i < 200 * 100; i++) {
-    float d = std::fmod(station - x + 1000.0f, 1000.0f);
-    if (d > 900) d -= 1000;  // just passed: negative
-    const int tgt = st.update(dt, true, d, v < 0.5f, 40);
+// A train on a 1000 cm loop with stops at fixed places (1 % = 1 cm/s,
+// coasting at 20 cm/s^2).
+struct LoopStops : StopSource {
+  struct S {
+    float at;
+    int key;
+  };
+  std::vector<S> stops;
+  float x = 0;
+  bool sure = true;
+  bool enabled(const StopRules& r, int key) const {
+    if (key == kStationKey) return r.station;
+    return key % 3 == 0 ? r.split : r.trail;
+  }
+  bool stop_distance(const StopRules& r, int key, float* d) const override {
+    if (!sure) return false;
+    for (const S& s : stops) {
+      if (s.key != key || !enabled(r, key)) continue;
+      float v = std::fmod(s.at - x + 1000.0f, 1000.0f);
+      if (v > 900) v -= 1000;  // just passed: negative
+      *d = v;
+      return true;
+    }
+    return false;
+  }
+  bool next_stop(const StopRules& r, int skip, float* d, int* key) const override {
+    if (!sure) return false;
+    bool have = false;
+    for (const S& s : stops) {
+      if (s.key == skip || !enabled(r, s.key)) continue;
+      const float v = std::fmod(s.at - x + 1000.0f, 1000.0f);
+      if (!have || v < *d) {
+        *d = v;
+        *key = s.key;
+        have = true;
+      }
+    }
+    return have;
+  }
+};
+
+// Drives `secs` seconds; the keys stopped at, in order, and the last errors.
+std::vector<int> drive_loop(StopProgram& p, LoopStops& src, const StopRules& r, float secs,
+                            float* last_err = nullptr) {
+  std::vector<int> keys;
+  float v = 0;
+  const float dt = 0.01f;
+  int stops = p.stop().stops();
+  for (int i = 0; i < int(secs / dt); i++) {
+    const int key = p.key();
+    const int tgt = p.update(dt, src, r, v < 0.5f, 40);
     if (tgt > 0) v = float(tgt);
     else v = std::max(0.0f, v - 20 * dt);
-    x = std::fmod(x + v * dt, 1000.0f);
-    if (st.stops() > stops) {
-      stops = st.stops();
-      last_err = st.last_error_cm();
+    src.x = std::fmod(src.x + v * dt, 1000.0f);
+    if (p.stop().stops() > stops) {
+      stops = p.stop().stops();
+      keys.push_back(key);
+      if (last_err) *last_err = p.stop().last_error_cm();
     }
   }
-  printf("station stop: %d stops, last error %.1f cm, coast %.1f cm\n", stops, last_err, st.coast_cm());
-  TEST_ASSERT_GREATER_OR_EQUAL(4, stops);
+  return keys;
+}
+
+void test_station_stop_learns_coasting() {
+  StopProgram p;
+  LoopStops src;
+  src.stops = {{500, kStationKey}};
+  StopRules r;
+  r.station = true;
+  float last_err = 99;
+  const auto keys = drive_loop(p, src, r, 200, &last_err);
+  printf("station stop: %d stops, last error %.1f cm, coast %.1f cm\n", int(keys.size()), last_err,
+         p.stop().coast_cm());
+  TEST_ASSERT_GREATER_OR_EQUAL(4, int(keys.size()));
   TEST_ASSERT_FLOAT_WITHIN(1.5f, 0.0f, last_err);
-  TEST_ASSERT_FLOAT_WITHIN(1.5f, 15.0f * 15.0f / 40.0f, st.coast_cm());
+  TEST_ASSERT_FLOAT_WITHIN(1.5f, 15.0f * 15.0f / 40.0f, p.stop().coast_cm());
   // unsure while approaching: crawls, then gives up and cruises on
   StationStop u;
+  const float dt = 0.01f;
   TEST_ASSERT_EQUAL(40, u.update(dt, true, 300, false, 40));
   TEST_ASSERT_LESS_THAN(40, u.update(dt, true, 40, false, 40));
   TEST_ASSERT_EQUAL(15, u.update(dt, false, 0, false, 40));
   TEST_ASSERT_EQUAL(40, u.update(3.0f, false, 0, false, 40));
+}
+
+void test_stops_before_switches() {
+  // a split (switch 0's points end) and a trail (switch 1's exit 1) only
+  // 30 cm apart, and the station
+  LoopStops src;
+  src.stops = {{200, 0}, {230, 4}, {500, kStationKey}};
+  StopRules all;
+  all.station = all.split = all.trail = true;
+  StopProgram p;
+  float err = 99;
+  const auto keys = drive_loop(p, src, all, 300, &err);
+  printf("stops:");
+  for (int k : keys) printf(" %d", k);
+  printf(" (last error %.1f cm)\n", err);
+  TEST_ASSERT_GREATER_OR_EQUAL(9, int(keys.size()));
+  for (size_t i = 0; i < keys.size(); i++) {  // in order round the loop, none twice
+    const int want[3] = {0, 4, kStationKey};
+    TEST_ASSERT_EQUAL(want[i % 3], keys[i]);
+  }
+  TEST_ASSERT_FLOAT_WITHIN(2.0f, 0.0f, err);
+  // split only: just switch 0, once a lap
+  StopRules split;
+  split.split = true;
+  StopProgram q;
+  src.x = 0;
+  const auto ks = drive_loop(q, src, split, 200);
+  TEST_ASSERT_GREATER_OR_EQUAL(3, int(ks.size()));
+  for (int k : ks) TEST_ASSERT_EQUAL(0, k);
+  // unsure: no stops at all
+  StopProgram u;
+  src.sure = false;
+  TEST_ASSERT_EQUAL(0, int(drive_loop(u, src, all, 100).size()));
+}
+
+void test_switch_distance_on_run_022() {
+  Pipeline a;
+  std::vector<Segment> v;
+  replay_into(a, "run_022.csv", &v);
+  a.set_frozen(true);
+  TEST_ASSERT_GREATER_THAN(0, int(a.layout.graph().switches().size()));
+  Pipeline b;
+  TEST_ASSERT_TRUE(b.load_layout(a.save_layout()));
+  // replayed again: the distance to the next switch counts down, and the
+  // train reaches split and trail ends
+  int k = 0, down = 0, up = 0, near_split = 0, near_trail = 0, changes = 0;
+  float last = 0;
+  int last_node = -1;
+  std::vector<Segment> u;
+  replay_into(b, "run_022.csv", &u, [&](const Pipeline& q) {
+    if (++k % 50 || !q.gloc.sure()) {
+      if (k % 50 == 0) last_node = -1;
+      return;
+    }
+    float d = 0;
+    int node = -1;
+    if (!q.gloc.distance_to_switch(2000, true, true, 0, -1, -1, &d, &node)) {
+      last_node = -1;
+      return;
+    }
+    if (d < 10) ++(node % 3 == 0 ? near_split : near_trail);
+    if (node == last_node && std::fabs(d - last) > 0.5f) {
+      if (d < last) ++down;
+      else ++up;
+    } else if (last_node >= 0) {
+      ++changes;
+    }
+    last = d;
+    last_node = node;
+  });
+  printf("switch: down %d up %d, near split %d trail %d, next switch changed %d\n", down, up,
+         near_split, near_trail, changes);
+  TEST_ASSERT_GREATER_THAN(0, near_split);
+  TEST_ASSERT_GREATER_THAN(0, near_trail);
+  TEST_ASSERT_GREATER_THAN(9 * up, down);
 }
 
 int main() {
@@ -1413,5 +1542,7 @@ int main() {
   RUN_TEST(test_frozen_layout);
   RUN_TEST(test_station_distance_on_run_022);
   RUN_TEST(test_station_stop_learns_coasting);
+  RUN_TEST(test_stops_before_switches);
+  RUN_TEST(test_switch_distance_on_run_022);
   return UNITY_END();
 }

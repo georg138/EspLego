@@ -226,6 +226,40 @@ bool Pipeline::station_distance(float* d) const {
   return true;
 }
 
+bool Pipeline::next_stop(const StopRules& r, int skip_key, float* d, int* key) const {
+  if (!gloc.sure()) return false;
+  bool have = false;
+  float best = 0;
+  float ds = 0;
+  if (r.station && skip_key != kStationKey && station_distance(&ds) && ds >= 0) {
+    best = ds;
+    *key = kStationKey;
+    have = true;
+  }
+  float raw = 0;
+  int node = -1;
+  if (gloc.distance_to_switch(have ? best + r.gap_cm : 2000.0f, r.split, r.trail, r.gap_cm,
+                              skip_key, -1, &raw, &node)) {
+    best = raw - r.gap_cm;
+    *key = node;
+    have = true;
+  }
+  if (have) *d = best;
+  return have;
+}
+
+bool Pipeline::stop_distance(const StopRules& r, int key, float* d) const {
+  if (!gloc.sure() || key < 0) return false;
+  if (key == kStationKey) return r.station && station_distance(d);
+  const bool facing = key % 3 == 0;
+  if (!(facing ? r.split : r.trail)) return false;
+  float raw = 0;
+  int node = -1;
+  if (!gloc.distance_to_switch(2000.0f, facing, !facing, 0.0f, -1, key, &raw, &node)) return false;
+  *d = raw - r.gap_cm;
+  return true;
+}
+
 void Pipeline::set_frozen(bool f) {
   f = f && layout.placed_count() > 0;
   if (f == frozen_) return;

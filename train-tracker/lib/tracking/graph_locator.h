@@ -85,6 +85,14 @@ class GraphLocator {
   // (the switch setting is not known). False if none within max_cm.
   bool distance_to(float x, float y, int sign, float max_cm, float* d,
                    float snap_cm = 25.0f) const;
+  // Distance along the track ahead from the best place to the next switch
+  // end the train will enter: at its points end (a split, facing: the route
+  // divides there) and/or at an exit (trailing: routes merge). Every branch is
+  // followed; the nearest end of an enabled kind counts, at least min_cm
+  // ahead, not skip_node, and only only_node if >= 0. node = switch * 3 +
+  // port (0 = points end). A switch the train is inside does not count.
+  bool distance_to_switch(float max_cm, bool split, bool trail, float min_cm, int skip_node,
+                          int only_node, float* d, int* node) const;
 
  private:
   struct Seg {

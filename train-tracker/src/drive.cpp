@@ -35,7 +35,7 @@ trainlink::HubState g_hub;
 bool g_auto = false;
 bool g_held = false;
 int g_target = 0;
-tracking::StationStop g_stop;
+tracking::StopProgram g_stop;
 uint32_t g_prog_ms = 0;
 uint16_t g_seq = 0;
 uint32_t g_next_send = 0;
@@ -120,10 +120,9 @@ void loop() {
   // the station program
   const float dt = g_prog_ms ? (now - g_prog_ms) / 1000.0f : 0.0f;
   g_prog_ms = now;
-  if (station_program()) {
-    float d = 0;
-    const bool have = g_pipe.station_distance(&d);
-    const int t = g_stop.update(dt, have, d, g_pipe.yaw.stationary(), g_settings.cruise);
+  if (program()) {
+    const int t = g_stop.update(dt, g_pipe, g_settings.stop_rules(), g_pipe.yaw.stationary(),
+                                g_settings.cruise);
     if (t != g_target) {
       g_target = t;
       g_next_send = 0;
@@ -163,8 +162,12 @@ void stop() {
   g_held = true;
 }
 bool held() { return g_held; }
-bool station_program() { return g_auto && !g_held && g_pipe.has_station() && !g_replay.loaded; }
-const tracking::StationStop& station() { return g_stop; }
+bool program() {
+  const bool any = (g_settings.auto_station && g_pipe.has_station()) || g_settings.auto_split ||
+                   g_settings.auto_trail;
+  return g_auto && !g_held && any && !g_replay.loaded;
+}
+const tracking::StopProgram& stops() { return g_stop; }
 bool knob_took_over() { return g_knob_ms && millis() - g_knob_ms < kKnobShowMs; }
 
 }  // namespace drive

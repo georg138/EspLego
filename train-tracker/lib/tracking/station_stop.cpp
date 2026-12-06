@@ -7,7 +7,6 @@ namespace tracking {
 
 void StationStop::reset() {
   st_ = CRUISE;
-  armed_ = true;
   t_ = still_ = 0;
 }
 
@@ -17,10 +16,6 @@ int StationStop::update(float dt, bool have, float d, bool stationary, int cruis
   switch (st_) {
     case CRUISE:
       if (!have) return cruise;
-      if (!armed_) {
-        if (std::fabs(d) > p_.rearm_cm) armed_ = true;
-        return cruise;
-      }
       if (d >= 0 && d <= p_.ramp_cm + coast_) {
         st_ = APPROACH;
         t_ = 0;
@@ -32,7 +27,7 @@ int StationStop::update(float dt, bool have, float d, bool stationary, int cruis
       if (!have) {
         if (t_ > p_.lost_s) {  // lost it: drive on, try the next time round
           st_ = CRUISE;
-          armed_ = false;
+          ++done_;
           return cruise;
         }
         return crawl;
@@ -65,7 +60,7 @@ int StationStop::update(float dt, bool have, float d, bool stationary, int cruis
     case WAIT:
       if (t_ >= p_.wait_s) {
         st_ = CRUISE;
-        armed_ = false;
+        ++done_;
         t_ = 0;
         return cruise;
       }

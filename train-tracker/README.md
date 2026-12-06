@@ -124,6 +124,21 @@ locator is sure (unsure while approaching: it cruises on and tries next lap).
 At switches the nearest branch counts, so put the station away from switches.
 **STOP** holds the train at 0 until AUTO or +/- again.
 
+**AUTO screen (stops):** which stops the program makes, and how:
+- **STATION** (greyed until one is set on MAP), **SPLIT** (before every switch
+  the train enters at its points end, where the route divides), **TRAIL**
+  (before every switch it enters at an exit, where routes merge). Saved.
+- **speed** (cruise %), **gap** (how far before the switch end it stands,
+  10 cm), **wait sw** (5 s), **wait st** (10 s).
+- The state (`CRUISE`, `APPROACH`, `STOPPING`, `WAIT 3s`), the next stop
+  (`sw2 split 84cm`, `station 120cm`), stops made, the last stop error and the
+  learned coasting distance. The drive strip (H, -, STOP, +, AUTO) is the same
+  as on MAP.
+
+All stops share the coasting learned at each stop. After a stop that stop is
+skipped until the train is past it, so two stops close together both count.
+Only while the locator is sure.
+
 ## What is where
 
 - `lib/tracking/` pure C++17, no Arduino: `yaw_filter` (bias calibration while
@@ -144,7 +159,7 @@ At switches the nearest branch counts, so put the station away from switches.
 
 ## Screens
 
-Six buttons along the bottom edge.
+Seven buttons along the bottom edge (AUTO: see Driving the train above).
 
 - **LIVE** yaw-rate graph of the last 10 s with the curve enter/exit
   thresholds (red dashed), heading as a compass needle plus number, current

@@ -40,9 +40,9 @@ struct R {
   bool in(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_MAP, S_REC, S_TEST };
-constexpr int kScreens = 6;
-const char* const kNavLabel[kScreens] = {"LIVE", "SEGS", "LAP", "MAP", "REC", "TEST"};
+enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_MAP, S_AUTO, S_REC, S_TEST };
+constexpr int kScreens = 7;
+const char* const kNavLabel[kScreens] = {"LIVE", "SEGS", "LAP", "MAP", "AUTO", "REC", "TEST"};
 
 M5Canvas cv(&M5.Display);
 bool g_ok = false;
@@ -437,10 +437,10 @@ void draw_drive() {
   } else if (!h.connected) {
     snprintf(b, sizeof b, "hub %d off", g_settings.drive_hub);
     put(x, y, b, GREY);
-  } else if (drive::station_program()) {
-    const auto& st = drive::station();
+  } else if (drive::program()) {
+    const auto& st = drive::stops().stop();
     switch (st.state()) {
-      case StationStop::CRUISE: snprintf(b, sizeof b, "stn %d>%d%%", g_settings.cruise, h.effective); break;
+      case StationStop::CRUISE: snprintf(b, sizeof b, "run %d>%d%%", g_settings.cruise, h.effective); break;
       case StationStop::APPROACH:
       case StationStop::STOPPING: snprintf(b, sizeof b, "stopping %d%%", h.effective); break;
       case StationStop::WAIT: snprintf(b, sizeof b, "WAIT %ds", int(st.wait_left_s() + 0.5f)); break;
@@ -674,6 +674,110 @@ void draw_map() {
 
 // ---- Rec / Replay ----
 
+// ---- AUTO: the stop program (stops at the station, before switches) ----
+
+void drive_touch(int x, int y);  // the drive strip, shared with MAP
+
+constexpr R AU_STN{4, 28, 100, 26}, AU_SPLIT{110, 28, 100, 26}, AU_TRAIL{216, 28, 100, 26};
+constexpr R AU_CM{46, 60, 30, 24}, AU_CP{122, 60, 30, 24}, AU_GM{206, 60, 30, 24},
+    AU_GP{282, 60, 30, 24};
+constexpr R AU_WSM{46, 88, 30, 24}, AU_WSP{122, 88, 30, 24}, AU_WTM{206, 88, 30, 24},
+    AU_WTP{282, 88, 30, 24};
+
+void stepper(const R& minus, const R& plus, const char* label, const char* val) {
+  small();
+  put(minus.x - 42, minus.y + 8, label, GREY);
+  normal();
+  button(minus, "-", MID);
+  button(plus, "+", MID);
+  put((minus.x + minus.w + plus.x) / 2, minus.y + 4, val, WHITE, 1);
+}
+
+// "sw2 split 84cm" / "station 120cm"
+void stop_name(char* b, size_t n, int key, float d) {
+  if (key == kStationKey) snprintf(b, n, "station %dcm", int(std::lround(d)));
+  else snprintf(b, n, "sw%d %s %dcm", key / 3 + 1, key % 3 == 0 ? "split" : "trail", int(std::lround(d)));
+}
+
+void draw_auto() {
+  header("AUTO  stops");
+  char b[48], v[16];
+  normal();
+  const bool stn = g_pipe.has_station();
+  button(AU_STN, "STATION", g_settings.auto_station ? BLUE : MID, stn);
+  button(AU_SPLIT, "SPLIT", g_settings.auto_split ? BLUE : MID);
+  button(AU_TRAIL, "TRAIL", g_settings.auto_trail ? BLUE : MID);
+  snprintf(v, sizeof v, "%d%%", g_settings.cruise);
+  stepper(AU_CM, AU_CP, "speed", v);
+  snprintf(v, sizeof v, "%dcm", g_settings.stop_gap_cm);
+  stepper(AU_GM, AU_GP, "gap", v);
+  snprintf(v, sizeof v, "%ds", g_settings.wait_switch_s);
+  stepper(AU_WSM, AU_WSP, "wait sw", v);
+  snprintf(v, sizeof v, "%ds", g_settings.wait_station_s);
+  stepper(AU_WTM, AU_WTP, "wait st", v);
+  // state and the next stop
+  const auto& p = drive::stops();
+  const auto& st = p.stop();
+  const int y = 118;
+  if (!drive::enabled()) {
+    put(6, y, "no Wi-Fi (secrets.h): no driving", GREY);
+  } else if (!drive::program()) {
+    if (!drive::is_auto()) put(6, y, "AUTO off: press AUTO below", GREY);
+    else if (drive::held()) put(6, y, "held: press AUTO twice to go", GREY);
+    else if (g_replay.loaded) put(6, y, "replay: no stops", GREY);
+    else put(6, y, stn ? "no stops on" : "no stops on (station: hold MAP)", GREY);
+  } else {
+    uint16_t col = CYAN;
+    switch (st.state()) {
+      case StationStop::CRUISE: snprintf(b, sizeof b, "CRUISE %d%%", g_settings.cruise); break;
+      case StationStop::APPROACH: snprintf(b, sizeof b, "APPROACH %d%%", drive::target()); break;
+      case StationStop::STOPPING: snprintf(b, sizeof b, "STOPPING"); break;
+      case StationStop::WAIT:
+        snprintf(b, sizeof b, "WAIT %ds", int(st.wait_left_s() + 0.5f));
+        col = GREEN;
+        break;
+    }
+    put(6, y, b, col);
+    if (p.key() >= 0) stop_name(b, sizeof b, p.key(), p.distance());
+    else snprintf(b, sizeof b, g_pipe.gloc.sure() ? "no stop ahead" : "not sure where");
+    put(W - 6, y, b, p.key() >= 0 ? WHITE : GREY, 2);
+  }
+  small();
+  if (std::isnan(st.last_error_cm())) snprintf(b, sizeof b, "stops %d   coast %.1fcm", st.stops(), st.coast_cm());
+  else
+    snprintf(b, sizeof b, "stops %d   last error %+.1fcm   coast %.1fcm", st.stops(), st.last_error_cm(),
+             st.coast_cm());
+  put(6, 140, b, GREY);
+  normal();
+  if (drive::enabled()) draw_drive();
+}
+
+void auto_step(int& v, int d, int lo, int hi) {
+  v = std::max(lo, std::min(hi, v + d));
+  app_settings_changed();
+}
+
+void auto_touch(int x, int y) {
+  bool changed = true;
+  if (AU_STN.in(x, y)) g_settings.auto_station = !g_settings.auto_station;
+  else if (AU_SPLIT.in(x, y)) g_settings.auto_split = !g_settings.auto_split;
+  else if (AU_TRAIL.in(x, y)) g_settings.auto_trail = !g_settings.auto_trail;
+  else changed = false;
+  if (changed) {
+    app_settings_changed();
+    return;
+  }
+  if (AU_CM.in(x, y)) auto_step(g_settings.cruise, -5, 5, 100);
+  else if (AU_CP.in(x, y)) auto_step(g_settings.cruise, +5, 5, 100);
+  else if (AU_GM.in(x, y)) auto_step(g_settings.stop_gap_cm, -5, 0, 50);
+  else if (AU_GP.in(x, y)) auto_step(g_settings.stop_gap_cm, +5, 0, 50);
+  else if (AU_WSM.in(x, y)) auto_step(g_settings.wait_switch_s, -1, 0, 120);
+  else if (AU_WSP.in(x, y)) auto_step(g_settings.wait_switch_s, +1, 0, 120);
+  else if (AU_WTM.in(x, y)) auto_step(g_settings.wait_station_s, -5, 0, 300);
+  else if (AU_WTP.in(x, y)) auto_step(g_settings.wait_station_s, +5, 0, 300);
+  else if (drive::enabled()) drive_touch(x, y);
+}
+
 constexpr R REC_BTN{4, 20, 140, 34}, FILE_PREV{4, 58, 34, 28}, FILE_NEXT{282, 58, 34, 28},
     SPD1{4, 90, 44, 28}, SPD4{52, 90, 44, 28}, SPD16{100, 90, 44, 28}, PLAY{150, 90, 84, 28},
     RESET{240, 90, 76, 28};
@@ -906,8 +1010,8 @@ void drive_touch(int x, int y) {
     return;
   }
   if (!drive::linked() || !drive::hub().connected) return;
-  if (drive::station_program() && (DRV_MINUS.in(x, y) || DRV_PLUS.in(x, y))) {
-    // the station program drives: -/+ change its cruise speed
+  if (drive::program() && (DRV_MINUS.in(x, y) || DRV_PLUS.in(x, y))) {
+    // the stop program drives: -/+ change its cruise speed
     g_settings.cruise = std::max(5, std::min(100, g_settings.cruise + (DRV_PLUS.in(x, y) ? 5 : -5)));
     app_settings_changed();
     return;
@@ -991,6 +1095,9 @@ void touch(int x, int y) {
     case S_TEST:
       test_touch(x, y);
       break;
+    case S_AUTO:
+      auto_touch(x, y);
+      break;
     case S_MAP:
       if (FREEZE_BTN.in(x, y) && g_pipe.layout.placed_count() > 0) g_pipe.set_frozen(!g_pipe.frozen());
       else if (drive::enabled()) drive_touch(x, y);
@@ -1009,10 +1116,10 @@ void draw_nav() {
     uint16_t c = WHITE;
     // a red dot on REC while recording is visible from every screen
     put(r.x + r.w / 2, r.y + (r.h - 16) / 2, kNavLabel[i], c, 1);
-    if (i == S_REC && sdlog::recording()) cv.fillCircle(r.x + r.w - 10, r.y + 10, 5, RED);
+    if (i == S_REC && sdlog::recording()) cv.fillCircle(r.x + r.w - 6, r.y + 6, 4, RED);  // 7 tabs: in the corner
     // Wi-Fi/OTA on LIVE: green = OTA ready, yellow = connecting, none = no secrets.h
     if (i == S_LIVE && net::state() != net::State::kOff)
-      cv.fillCircle(r.x + 10, r.y + 10, 4, net::state() == net::State::kReady ? GREEN : YELLOW);
+      cv.fillCircle(r.x + 6, r.y + 6, 3, net::state() == net::State::kReady ? GREEN : YELLOW);
   }
 }
 
@@ -1056,6 +1163,7 @@ void update() {
     case S_SEGS: draw_segs(); break;
     case S_LAP: draw_lap(); break;
     case S_MAP: draw_map(); break;
+    case S_AUTO: draw_auto(); break;
     case S_REC: draw_rec(); break;
     case S_TEST: draw_test(); break;
   }

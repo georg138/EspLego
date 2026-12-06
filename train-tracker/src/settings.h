@@ -22,6 +22,16 @@ struct Settings {
   // (1..5) and the AUTO cruise speed.
   int drive_hub = 2;
   int cruise = 30;
+  // AUTO stops (AUTO screen): at the station (set on MAP), before switches
+  // entered at the points end (split) / at an exit (trail); waits, and how
+  // far before a switch.
+  bool auto_station = true;
+  bool auto_split = false;
+  bool auto_trail = false;
+  int wait_station_s = 10;
+  int wait_switch_s = 5;
+  int stop_gap_cm = 10;
+  tracking::StopRules stop_rules() const;
 
   void load();
   void save() const;

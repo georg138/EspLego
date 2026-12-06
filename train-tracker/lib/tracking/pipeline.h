@@ -11,13 +11,14 @@
 #include "track_map.h"
 #include "radius_est.h"
 #include "segmenter.h"
+#include "stop_program.h"
 #include "yaw_filter.h"
 
 namespace tracking {
 
 // The one processing chain: live IMU samples and SD replay both go through
 // feed(), so replayed runs show exactly what live ones would.
-class Pipeline {
+class Pipeline : public StopSource {
  public:
   static constexpr int kHistN = 200;          // yaw-rate graph: 200 x 50 ms = 10 s
   static constexpr float kHistBinS = 0.05f;
@@ -77,6 +78,10 @@ class Pipeline {
   // (the nearer of the two). False when the locator is not sure or the
   // station is not on the track near enough.
   bool station_distance(float* d) const;
+  // AUTO stops (StopSource): the station and the switches ahead, only while
+  // the locator is sure.
+  bool next_stop(const StopRules& r, int skip_key, float* d, int* key) const override;
+  bool stop_distance(const StopRules& r, int key, float* d) const override;
   // The train's speed in curves (cm/s), 0 until a curve showed it.
   float curve_speed() const { return curve_speed_cms_; }
 

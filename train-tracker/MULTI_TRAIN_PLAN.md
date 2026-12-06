@@ -109,6 +109,93 @@ The tracker stays `env:cores3`. The multi-train `Fleet` (phase 1), the train nod
   - switching the CoreS3 off in AUTO stops the train within 1.5 s.
 - **With a station set:** 10 laps with a stop each, stop error reported (aim ±10 cm); unsure moments don't cause stops.
 
+## Milestone 1b: AUTO screen, stops before switches
+
+**Status 2026-12-06:** written, host-tested (56 tests: stops in order split,
+trail, station on a simulated loop, none twice; run 22 switch distance counts
+down, split and trail ends reached), `cores3` builds. Not run on the layout yet.
+
+The user's request: a new coordinator screen with automatic controls, e.g. stop
+before a switch, then continue. Decided:
+- two toggles, SPLIT (facing switches, entered at the points end) and TRAIL
+  (trailing switches, entered at an exit);
+- continue after a wait time;
+- a new 7th nav tab AUTO.
+
+The station stays (set and cleared by a long press on MAP) and becomes one
+more stop kind next to the switches.
+
+### 1b.1 Distance to the next switch (`lib/tracking/graph_locator.{h,cpp}`)
+`distance_to_switch(sign, max_cm, split, trail, skip_node, *d, *node)`:
+- The same depth-first walk as `distance_to`, from the best hypothesis.
+- A walk leaving a run segment (`sw < 0`) at a node `sw*3+port` hits a switch:
+  - port 0 is a split (facing), 1/2 a trail (trailing);
+  - the distance is the walk's `acc` at that end.
+- Counted only when that kind is enabled and the node is not `skip_node`.
+  Nearest over all branches wins, as for the station.
+- A train already inside a switch segment ignores that switch.
+
+### 1b.2 Next stop (`lib/tracking/pipeline.{h,cpp}`)
+`next_stop(const StopRules&, int skip_key, *d, *key)`:
+- `StopRules`: `station`, `split`, `trail` (bool) and `gap_cm` (default 10 cm):
+  a switch stop point lies `gap_cm` before the switch end, so the train
+  stands clear of it.
+- Returns the nearest enabled stop ahead: the station (key 1000, via
+  `station_distance`) or a switch (key = its node), with `d` already reduced
+  by `gap_cm` for switches.
+- Only while the locator is sure, as the station is now.
+
+### 1b.3 Stop program (`lib/tracking/station_stop.{h,cpp}`, pure)
+Generalise `StationStop` (keeping its learned coasting) to a stop target with
+a key and a wait per stop:
+- `update(dt, have, d, key, wait_s, stationary, cruise)`.
+- Re-arming: after WAIT, the served key is skipped (passed to `next_stop` as
+  `skip_key`) until the train is past it: the stop is no longer found ahead
+  within `rearm_cm`, or a different key is nearest for 40 cm. This replaces
+  the "|d| > 40 cm" re-arm, which fails when two stops are close together.
+- While approaching and stopping, the stop is held (not switched to another
+  one that comes into view).
+- Implemented as `StopProgram` (`lib/tracking/stop_program.{h,cpp}`) over a
+  `StopSource` interface that `Pipeline` implements; tests drive it on a
+  simulated loop.
+
+### 1b.4 Settings (`src/settings.{h,cpp}`, NVS)
+- `auto_station`, `auto_split`, `auto_trail` (bool);
+- `wait_station_s` (10), `wait_switch_s` (5), `stop_gap_cm` (10);
+- `cruise` (existing).
+
+### 1b.5 Drive (`src/drive.{h,cpp}`)
+- `station_program()` becomes `program()`: AUTO and not held and not replay,
+  with any rule on (and for the station: one set).
+- `drive::loop` feeds `next_stop` into the stop program. It also exposes for
+  the screen: the next stop (kind, switch number, distance), state, wait left,
+  stops served, last stop error and learned coasting.
+
+### 1b.6 AUTO screen (`src/ui.cpp`, new `S_AUTO`, nav "AUTO" as the 7th tab, 45 px each)
+- **Top row:** H# (hub), AUTO on/off, STOP (same actions as the MAP drive strip).
+- **Cruise:** − value + (speed %).
+- **Toggles:** STATION (greyed until a station is set on MAP), SPLIT, TRAIL.
+- **Waits:** switch wait − s +, station wait − s +; gap − cm +.
+- **Status:**
+  - state (CRUISE / APPROACH / STOPPING / WAIT 3 s);
+  - next stop ("switch 2 split 84 cm", "station 120 cm", "unsure");
+  - target → effective %; stops served, last error, learned coasting;
+  - link, hub and battery as on the MAP strip, KNOB when the knob took over.
+- The MAP drive strip stays; its status text shows the same program state.
+
+### 1b verification
+- **Host tests (`pio test -e native`):**
+  - `distance_to_switch` on the run 22 layout: falls steadily towards each
+    switch, split and trail found at the right switches.
+  - Simulated drive (like `test_station_stop_learns_coasting`) with
+    split/trail on: one stop before each enabled switch per lap, waits, goes
+    on, no double stops, no stop while unsure.
+  - The existing tests pass.
+- `pio run -e cores3` builds.
+- **On the layout:** SPLIT on, cruise 30 %: the train stops before every
+  facing switch, waits the set time and drives on; TRAIL the same for
+  trailing ones; stop errors shown and shrinking as coasting is learned.
+
 ## Later phases (after milestone 1; commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 
 ### 0. Measure: can one CoreS3 run 4 pipelines at 200 Hz?
