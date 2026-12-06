@@ -27,6 +27,10 @@ bool recording();
 uint32_t closed_count();
 void notify_list_changed();             // a file was deleted elsewhere (web)
 void push(const tracking::Sample& s);   // main loop, only while recording()
+// The speed setting the hub runs at (Pipeline::set_drive), in the same
+// stream: a "#drv,<t>,<known>,<pct>" line. replay_next() returns it as a
+// sample with gx NaN, gy known, gz pct.
+void push_drive(int64_t t_us, bool known, int pct);
 const char* rec_name();
 uint32_t rec_bytes();
 uint32_t rec_seconds();
@@ -52,7 +56,7 @@ uint32_t file_size(int i);
 // --- replay (main loop; one sample per call) ---
 bool replay_open(const char* name);
 void replay_close();
-bool replay_next(tracking::Sample& s);   // false at end of file
+bool replay_next(tracking::Sample& s);   // false at end of file (drive markers: see push_drive)
 // The "#cal,bgx,bgy,bgz,ux,uy,uz" line of the file being replayed, once
 // replay_next() has passed it (it comes right after the header).
 bool replay_cal(float bias[3], float up[3]);

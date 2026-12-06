@@ -196,6 +196,89 @@ a key and a wait per stop:
   facing switch, waits the set time and drives on; TRAIL the same for
   trailing ones; stop errors shown and shrinking as coasting is learned.
 
+## Milestone 1c: the speed setting drives the locating (speed model, learned)
+
+**Status 2026-12-06:** written, host-tested (60 tests; simulated slow-down
+and 3 s stop: locator 1.8 cm off with the setting, 39.7 cm without; model
+learned 38.9 cm/s at 40 % from the curves), `cores3` builds. Not on the
+layout yet. Forgetting follows a 20 % change within ~20 curves (0.9 kept).
+
+### Context
+The locator (`GraphLocator::update`) and the new-track dead reckoning
+(`NewTrack::update`) move the train along the map with one speed:
+`Pipeline::curve_speed_cms_`.
+- It is measured only at the end of each curve, from the steady turn rate
+  × radius, and multiplied by 1.12 on straights
+  (`lib/tracking/pipeline.cpp`, around `gloc.update`).
+- When AUTO changes the speed (the stop ramp to a 15 % crawl, a stop, a
+  restart, another cruise), the position runs on at the old speed until the
+  next curve. That is worst exactly where it matters: the approach to a stop.
+- In AUTO, though, the coordinator knows the speed it set. Turned into cm/s by
+  a per-train model, that gives the speed at once.
+- The model is learned automatically: every curve gives a measured speed
+  paired with the setting it ran at. A CAL run on the AUTO screen drives
+  curves at several settings to cover the range quickly.
+
+### 1c.1 `SpeedModel` (`lib/tracking/speed_model.{h,cpp}`, pure, host-tested)
+- **`learn(pct, v_cms)`:** one curve at a steady setting, its measured speed.
+  - Weighted least squares v = k·pct + c, with forgetting (0.9 per sample)
+    so a draining battery or a new train is followed.
+  - Settings closer than 15 % together: proportional fit v = k·pct (c = 0).
+- **`predict(pct)`:** max(0, k·|pct| + c).
+- **`ready()`:** at least 3 samples.
+- **`save`/`load`:** as text, so the model can be kept per hub.
+- **Lag:** `step(dt, pct)` filters the setting first-order (τ 0.6 s, a
+  param), because the train takes time to speed up and to brake;
+  `speed_now()` returns the filtered speed.
+
+### 1c.2 Pipeline (`lib/tracking/pipeline.{h,cpp}`)
+- **`set_drive(bool known, int pct)`:** the speed setting the hub runs at
+  now. In AUTO it is our target; else the hub's effective request from
+  `HubStatus`; unknown when not linked.
+- **In `feed`:** with the drive known and the model ready, the locator and
+  NewTrack get `model.speed_now()`, × the straight factor on straights as
+  now. Else `curve_speed_cms_`, as today. Replays without drive data are
+  unchanged, so the existing tests stay as they are.
+- **Learning:** at each finished non-kink curve with `rate_steady_dps > 0`,
+  if the setting was steady over the curve and the second before it
+  (min == max of the settings seen, kept as the curve's start time and the
+  last change), then `model.learn(pct, v)`, with v as computed today for
+  `curve_speed_cms_`.
+- **Stationary:** with the drive known and the setting 0 for longer than τ,
+  speed 0.
+
+### 1c.3 CoreS3 (`src/drive.cpp`, `src/settings.cpp`, `src/sdlog.cpp`, `src/ui.cpp`)
+- **`drive::loop`:** `g_pipe.set_drive(...)` every loop (not during a
+  replay; a replay feeds its own, below).
+- **Model per hub:** saved in NVS (`spd<hub>`), loaded when the hub is
+  chosen, saved after every 5 samples.
+- **Recordings:** `#drv,<t_us>,<pct>` lines whenever the setting changes.
+  Replay feeds them through `set_drive`, so recordings make host tests with
+  speed changes. Old files have none.
+- **AUTO screen:**
+  - a line "speed 0.92 cm/s/% −6 (n 7)", or "speed: learning";
+  - **CAL:** AUTO with stops paused drives 25, 40, 55 and 70 %, holding each
+    until 2 curves were learned at it (shows "CAL 40% 1/2"), then back to
+    the cruise speed. Any knob, STOP or AUTO tap ends it.
+  - **CLR SPD:** forgets the model (a long press, like the map's CLEAR
+    confirm).
+
+### 1c verification
+- **Host tests:**
+  - `SpeedModel`: samples at 3 settings with noise give k and c within
+    5 %; samples at one setting give the proportional fit; forgetting
+    follows a 20 % slower train within ~20 samples.
+  - **CarSim** (`test/test_tracking/car_sim.h`; its `speed_cms` can be
+    changed from `each`): on the run 22 figure 8 layout (or the oval),
+    drive at 40 %, drop to 15 % on a straight and stop, restart. With
+    `set_drive` the locator's distance error at the stop is under 10 cm;
+    without it, larger (the test prints both).
+  - Replays of runs 22, 26 and 27 unchanged (no drive data).
+- `pio run -e cores3` builds.
+- **On the layout:** CAL on the AUTO screen gives a model; then AUTO with
+  station stops shows a smaller stop error than before (`last error` on the
+  AUTO screen). A recording with `#drv` lines replays to the same stops.
+
 ## Later phases (after milestone 1; commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 
 ### 0. Measure: can one CoreS3 run 4 pipelines at 200 Hz?

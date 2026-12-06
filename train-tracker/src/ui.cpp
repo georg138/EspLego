@@ -689,10 +689,13 @@ void draw_map() {
 void drive_touch(int x, int y);  // the drive strip, shared with MAP
 
 constexpr R AU_STN{4, 28, 100, 26}, AU_SPLIT{110, 28, 100, 26}, AU_TRAIL{216, 28, 100, 26};
-constexpr R AU_CM{46, 60, 30, 24}, AU_CP{122, 60, 30, 24}, AU_GM{206, 60, 30, 24},
-    AU_GP{282, 60, 30, 24};
-constexpr R AU_WSM{46, 88, 30, 24}, AU_WSP{122, 88, 30, 24}, AU_WTM{206, 88, 30, 24},
-    AU_WTP{282, 88, 30, 24};
+constexpr R AU_CM{46, 58, 30, 24}, AU_CP{122, 58, 30, 24}, AU_GM{206, 58, 30, 24},
+    AU_GP{282, 58, 30, 24};
+constexpr R AU_WSM{46, 84, 30, 24}, AU_WSP{122, 84, 30, 24}, AU_WTM{206, 84, 30, 24},
+    AU_WTP{282, 84, 30, 24};
+// the speed model: calibrate, forget (twice, like CLEAR)
+constexpr R AU_CAL{W - 112, 128, 54, 24}, AU_CLR{W - 54, 128, 50, 24};
+uint32_t g_clr_spd_ms = 0;
 
 void stepper(const R& minus, const R& plus, const char* label, const char* val) {
   small();
@@ -728,8 +731,12 @@ void draw_auto() {
   // state and the next stop
   const auto& p = drive::stops();
   const auto& st = p.stop();
-  const int y = 118;
-  if (!drive::enabled()) {
+  const int y = 112;
+  if (drive::cal_active()) {
+    snprintf(b, sizeof b, "CAL %d%%  %d/%d curves  (%d of %d)", drive::cal_pct(), drive::cal_done_here(),
+             drive::cal_curves(), drive::cal_step() + 1, drive::cal_steps());
+    put(6, y, b, YELLOW);
+  } else if (!drive::enabled()) {
     put(6, y, "no Wi-Fi (secrets.h): no driving", GREY);
   } else if (!drive::program()) {
     if (!drive::is_auto()) put(6, y, "AUTO off: press AUTO below", GREY);
@@ -753,12 +760,24 @@ void draw_auto() {
     put(W - 6, y, b, p.key() >= 0 ? WHITE : GREY, 2);
   }
   small();
-  if (std::isnan(st.last_error_cm())) snprintf(b, sizeof b, "stops %d   coast %.1fcm", st.stops(), st.coast_cm());
+  if (std::isnan(st.last_error_cm())) snprintf(b, sizeof b, "stops %d  coast %.1fcm", st.stops(), st.coast_cm());
   else
-    snprintf(b, sizeof b, "stops %d   last error %+.1fcm   coast %.1fcm", st.stops(), st.last_error_cm(),
+    snprintf(b, sizeof b, "stops %d  err %+.1fcm  coast %.1fcm", st.stops(), st.last_error_cm(),
              st.coast_cm());
-  put(6, 140, b, GREY);
+  put(6, 132, b, GREY);
+  // the speed model: cm/s per %, offset, curves learned; and what moves the train on the map
+  const SpeedModel& m = g_pipe.speed;
+  if (m.ready())
+    snprintf(b, sizeof b, "speed %.2f/%% %+.0f (n %d) %s", m.k(), m.c(), m.samples(),
+             g_pipe.speed_from_drive() ? "in use" : "");
+  else
+    snprintf(b, sizeof b, "speed: learning (%d curves)", m.samples());
+  put(6, 144, b, g_pipe.speed_from_drive() ? CYAN : GREY);
   normal();
+  button(AU_CAL, drive::cal_active() ? "END" : "CAL", drive::cal_active() ? YELLOW : MID,
+         drive::cal_active() || (drive::linked() && drive::hub().connected), drive::cal_active() ? BLACK : WHITE);
+  const bool ask = g_clr_spd_ms && millis() - g_clr_spd_ms < 3000;
+  button(AU_CLR, ask ? "SURE?" : "CLR", ask ? RED : DKRED);
   if (drive::enabled()) draw_drive();
 }
 
@@ -775,6 +794,20 @@ void auto_touch(int x, int y) {
   else changed = false;
   if (changed) {
     app_settings_changed();
+    return;
+  }
+  if (AU_CAL.in(x, y)) {
+    if (drive::cal_active()) drive::stop_cal();
+    else drive::start_cal();
+    return;
+  }
+  if (AU_CLR.in(x, y)) {
+    if (g_clr_spd_ms && millis() - g_clr_spd_ms < 3000) {
+      drive::forget_model();
+      g_clr_spd_ms = 0;
+    } else {
+      g_clr_spd_ms = millis();
+    }
     return;
   }
   if (AU_CM.in(x, y)) auto_step(g_settings.cruise, -5, 5, 100);

@@ -1,5 +1,7 @@
 #include <M5Unified.h>
 
+#include <cmath>
+
 #include "app.h"
 #include "drive.h"
 #include "imu_task.h"
@@ -54,6 +56,7 @@ void app_replay_start(const char* name) {
   // frozen: the run is replayed on the frozen layout (test the locating)
   const std::string frozen = g_pipe.frozen() ? g_pipe.save_layout() : std::string();
   g_pipe.reset();
+  g_pipe.set_drive(false, 0);  // the recording's own (#drv lines), if it has any
   g_settings.apply(g_pipe);  // new thresholds take effect on every replay
   if (!frozen.empty()) g_pipe.load_layout(frozen);
   snprintf(g_replay.name, sizeof g_replay.name, "%s", name);
@@ -91,7 +94,8 @@ static void replay_step() {
       if (!g_pipe.yaw.calibrated() && sdlog::replay_cal(b, u)) g_pipe.yaw.set_calibration(b, u);
     }
     if (g_pending.t_us > g_replay_clock_us) break;
-    g_pipe.feed(g_pending);
+    if (std::isnan(g_pending.gx)) g_pipe.set_drive(g_pending.gy > 0.5f, int(g_pending.gz));  // #drv
+    else g_pipe.feed(g_pending);
     g_have_pending = false;
     if (millis() > budget) break;
   }

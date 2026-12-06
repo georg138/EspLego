@@ -342,6 +342,19 @@ void Pipeline::place_by_trails() {
   }
 }
 
+void Pipeline::set_drive(bool known, int pct) {
+  if (known != drv_known_ || (known && pct != drv_pct_)) drv_change_us_ = last_t_us_;
+  if (known && !drv_known_) speed.step(1e3f, float(pct));  // no lag from an unknown start
+  drv_known_ = known;
+  drv_pct_ = known ? pct : 0;
+}
+
+float Pipeline::speed_now() const {
+  // (0 means "not known" to the locator: it would take its default)
+  if (speed_from_drive()) return std::max(0.1f, speed.speed_now());
+  return curve_speed_cms_;
+}
+
 void Pipeline::clear_map() {
   lapfind.reset();
   lapfind_laps_ = 0;
@@ -409,12 +422,14 @@ void Pipeline::feed(const Sample& s) {
   radius.update(s, yaw.up(), yaw.stationary(),
                 st == SegType::STRAIGHT ? 0 : (st == SegType::CURVE_L ? 1 : -1),
                 yaw.yaw_rate_raw_dps());
-  gloc.update(dt, yaw.heading_deg(), curve_speed_cms_, !yaw.stationary());
+  if (drv_known_) speed.step(dt, float(drv_pct_));
+  const float v_now = speed_now();
+  gloc.update(dt, yaw.heading_deg(), v_now, !yaw.stationary());
   {
     uint8_t kind = TrackGraph::STRAIGHT;
     if (st != SegType::STRAIGHT) kind = live_radius(nullptr) == Radius::R56 ? TrackGraph::R56 : TrackGraph::R40;
     if (!frozen_) {
-      fresh.update(dt, yaw.heading_deg(), curve_speed_cms_, kind, !yaw.stationary(), gloc);
+      fresh.update(dt, yaw.heading_deg(), v_now, kind, !yaw.stationary(), gloc);
       int closed = 0;
       for (const auto& t : fresh.trails()) closed += t.closed;
       if (closed != closed_trails_) {
@@ -454,6 +469,12 @@ void Pipeline::feed(const Sample& s) {
         const float r = out.radius == Radius::R56 ? 44.8f : 32.0f;
         const float v = out.rate_steady_dps * 3.14159265f / 180.0f * r;
         curve_speed_cms_ = curve_speed_cms_ > 0 ? 0.5f * (curve_speed_cms_ + v) : v;
+        // the setting it ran at, if steady over the curve and the second
+        // before it (the train has caught up with it)
+        if (drv_known_ && drv_pct_ != 0 && drv_change_us_ < out.t_start_us - 1000000) {
+          speed.learn(float(drv_pct_), v);
+          ++speed_learned_;
+        }
       }
       while (recent_.size() > 32) recent_.pop_front();
       locate();

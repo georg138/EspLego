@@ -11,6 +11,7 @@
 #include "track_map.h"
 #include "radius_est.h"
 #include "segmenter.h"
+#include "speed_model.h"
 #include "stop_program.h"
 #include "yaw_filter.h"
 
@@ -87,6 +88,16 @@ class Pipeline : public StopSource {
   bool stop_distance(const StopRules& r, int key, float* d) const override;
   // The train's speed in curves (cm/s), 0 until a curve showed it.
   float curve_speed() const { return curve_speed_cms_; }
+  // The speed setting the hub runs at now (%: AUTO's target, else the
+  // effective request the controller reports), or unknown. Once the model
+  // has learned it (from curves at a steady setting), the locator moves the
+  // train by it at once instead of by the last curve's speed.
+  void set_drive(bool known, int pct);
+  bool drive_known() const { return drv_known_; }
+  // The speed the locator uses now (cm/s, curves; x1.12 on straights).
+  float speed_now() const;
+  bool speed_from_drive() const { return drv_known_ && speed.ready(); }
+  SpeedModel speed;  // per train (hub): saved by the firmware
 
   const std::deque<Segment>& segments() const { return segments_; }
   uint32_t segment_count() const { return seg_total_; }
@@ -114,6 +125,10 @@ class Pipeline : public StopSource {
   // 8's other loop, sharing no curve with the first): placed by that loop.
   void place_by_trails();
   int closed_trails_ = 0;
+  bool drv_known_ = false;
+  int drv_pct_ = 0;
+  int64_t drv_change_us_ = 0;  // when the setting (or knowing it) last changed
+  uint32_t speed_learned_ = 0;
   uint32_t lapfind_laps_ = 0;
   void locate();
   bool place_on(const TrackMap& m, int newest, float* x, float* y, float* hdg) const;

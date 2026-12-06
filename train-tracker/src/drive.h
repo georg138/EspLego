@@ -36,4 +36,17 @@ const tracking::StopProgram& stops();
 // The knob took the train over (auto was dropped), for a while.
 bool knob_took_over();
 
+// The speed model (g_pipe.speed, saved per hub): learned from every curve
+// driven at a steady setting. CAL drives AUTO at 25, 40, 55, 70 % (stops
+// paused), each until 2 curves were learned at it, then cruises on.
+void start_cal();
+void stop_cal();
+bool cal_active();
+int cal_pct();
+int cal_step();
+int cal_steps();
+int cal_done_here();
+int cal_curves();
+void forget_model();
+
 }  // namespace drive

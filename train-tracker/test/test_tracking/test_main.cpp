@@ -352,10 +352,23 @@ static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* cur
   FILE* f = fopen(path.c_str(), "r");
   TEST_ASSERT_NOT_NULL_MESSAGE(f, path.c_str());
   std::vector<Sample> all;
+  struct Drv {
+    int64_t t_us;
+    bool known;
+    int pct;
+  };
+  std::vector<Drv> drv;  // "#drv,<t>,<known>,<pct>": the speed setting (sdlog::push_drive)
   float cal[6];
   bool have_cal = false;
   char line[256];
   while (fgets(line, sizeof line, f)) {
+    long long dt_us = 0;
+    int known = 0, pct = 0;
+    if (strncmp(line, "#drv,", 5) == 0) {
+      if (sscanf(line + 5, "%lld,%d,%d", &dt_us, &known, &pct) == 3)
+        drv.push_back({dt_us + 1500000, known != 0, pct});
+      continue;
+    }
     if (strncmp(line, "#cal,", 5) == 0) {
       have_cal = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &cal[0], &cal[1], &cal[2], &cal[3],
                         &cal[4], &cal[5]) == 6;
@@ -391,7 +404,9 @@ static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* cur
   // collect as they come: segments() only keeps the most recent ones
   std::vector<Segment>& out = *curves;
   uint32_t seen = p.segment_count();
+  size_t di = 0;
   for (const auto& s : all) {
+    for (; di < drv.size() && drv[di].t_us <= s.t_us; di++) p.set_drive(drv[di].known, drv[di].pct);
     p.feed(s);
     const auto& segs = p.segments();
     for (uint32_t k = p.segment_count() - seen; k > 0; k--) {
@@ -1600,6 +1615,111 @@ void test_lower_loop_placed_by_trail_run_027() {
   check_figure8_graph(r.layout.graph());
 }
 
+
+void test_speed_model_fit() {
+  // true v = 0.9 * pct - 6, noisy, at three settings
+  SpeedModel m;
+  uint32_t rng = 12345;
+  auto noise = [&]() { rng = rng * 1664525u + 1013904223u; return ((rng >> 8) / float(1 << 24) - 0.5f) * 2.0f; };
+  const int set[3] = {30, 50, 70};
+  for (int i = 0; i < 30; i++) {
+    const float pct = float(set[i % 3]);
+    m.learn(pct, 0.9f * pct - 6 + noise());
+  }
+  printf("speed model: k %.3f c %.2f\n", m.k(), m.c());
+  TEST_ASSERT_TRUE(m.ready());
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.9f, m.k());
+  TEST_ASSERT_FLOAT_WITHIN(2.0f, -6.0f, m.c());
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, m.predict(0));
+  // one setting only: through the origin
+  SpeedModel one;
+  for (int i = 0; i < 5; i++) one.learn(40, 38);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 38.0f / 40, one.k());
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, one.c());
+  // the train gets 20 % slower (battery): followed within ~20 samples
+  for (int i = 0; i < 20; i++) {
+    const float pct = float(set[i % 3]);
+    m.learn(pct, 0.8f * (0.9f * pct - 6));
+  }
+  TEST_ASSERT_FLOAT_WITHIN(2.0f, 0.8f * (0.9f * 50 - 6), m.predict(50));
+  // saved and loaded
+  SpeedModel r;
+  TEST_ASSERT_TRUE(r.load(m.save()));
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, m.predict(50), r.predict(50));
+  // the lag: half way after ~0.42 s (tau 0.6)
+  SpeedModel g;
+  g.load(m.save());
+  for (int i = 0; i < 84; i++) g.step(0.005f, 50);
+  TEST_ASSERT_FLOAT_WITHIN(3.0f, 25.0f, g.lagged_pct());
+}
+
+// An oval at 40 % (1 % = 1 cm/s; the train follows the setting with a lag),
+// a reference place set where the locator is sure, then on a straight: slow
+// to 15 %, stop for 3 s, go on. With the setting fed in (the model learned
+// from the curves) the locator's distance to the reference stays right;
+// with only the last curve's speed it runs on.
+static float drive_speed_error(bool use_drive, float* model_v40) {
+  const TrackPath lap = layout_18_19(false, 1);  // not symmetric: the locator gets sure
+  double L = 0;
+  for (const auto& g : lap.segs) L += g.len_cm;
+  TrackPath t;
+  for (int i = 0; i < 8; i++) t.then(lap);
+  Pipeline p;
+  sim_pipeline(p);
+  GraphLocator::Params gp;
+  gp.straight_factor = 1.0f;
+  p.gloc.set_params(gp);
+  NewTrack::Params np;
+  np.straight_factor = 1.0f;
+  p.fresh.set_params(np);
+  CarSim c;
+  c.speed_cms = 40;
+  // the 5-piece straight runs from 113 to 177 cm into the lap
+  const double s_ref = 3 * L + 250, slow_at = 5 * L + 118, stop_at = 5 * L + 150;
+  int pct = 40, phase = 0;  // 0 cruise, 1 slow, 2 stopped, 3 again
+  double stop_t = 0, now = 0;
+  float err = 1e9f;
+  bool ref = false;
+  const double dt = 1.0 / c.sim.rate_hz;
+  c.ride(p, t, 3.0f, [&](const Pipeline& q) {
+    Pipeline& w = const_cast<Pipeline&>(q);
+    now += dt;
+    if (!ref && c.s_now >= s_ref) {
+      float x, y, h;
+      TEST_ASSERT_TRUE_MESSAGE(q.gloc.sure() && q.gloc.best(&x, &y, &h), "sure at the reference");
+      w.set_station(x, y);
+      ref = true;
+    }
+    if (phase == 0 && c.s_now >= slow_at) phase = 1, pct = 15;
+    if (phase == 1 && c.s_now >= stop_at) phase = 2, pct = 0, stop_t = now;
+    if (phase == 2 && now - stop_t > 3.0) {
+      // where the locator has it, ahead or behind (also beyond the station's range)
+      float a = 0, b = 0;
+      const bool ha = q.gloc.distance_to(q.station_x(), q.station_y(), +1, 2000, &a);
+      const bool hb = q.gloc.distance_to(q.station_x(), q.station_y(), -1, 2000, &b);
+      const double truth = s_ref + 2 * L - c.s_now;  // the reference, two laps on
+      if (ha) err = float(std::fabs(a - truth));
+      if (hb) err = std::min(err, float(std::fabs(-b - truth)));
+      phase = 3, pct = 40;
+    }
+    if (use_drive) w.set_drive(true, pct);
+    c.speed_cms += (pct - c.speed_cms) * std::min(1.0, dt / 0.6);  // the train's lag
+  });
+  if (model_v40) *model_v40 = p.speed.ready() ? p.speed.predict(40) : 0;
+  return err;
+}
+
+void test_drive_speed_locates_stop() {
+  float v40 = 0;
+  const float with = drive_speed_error(true, &v40);
+  const float without = drive_speed_error(false, nullptr);
+  printf("drive speed: error at the stop %.1f cm with the setting, %.1f without; model 40%% = %.1f cm/s\n",
+         with, without, v40);
+  TEST_ASSERT_FLOAT_WITHIN(3.0f, 40.0f, v40);  // learned from the curves at 40 %
+  TEST_ASSERT_TRUE(with < 10.0f);
+  TEST_ASSERT_TRUE(without > with);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1657,5 +1777,7 @@ int main() {
   RUN_TEST(test_switch_distance_on_run_022);
   RUN_TEST(test_figure8_reversed_run_026);
   RUN_TEST(test_lower_loop_placed_by_trail_run_027);
+  RUN_TEST(test_speed_model_fit);
+  RUN_TEST(test_drive_speed_locates_stop);
   return UNITY_END();
 }

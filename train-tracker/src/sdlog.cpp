@@ -1,5 +1,7 @@
 #include "sdlog.h"
 
+#include <cmath>
+
 #include <M5Unified.h>
 #include <SD.h>
 #include <SPI.h>
@@ -29,6 +31,14 @@ std::atomic<bool> g_free_dirty{false};
 std::atomic<uint32_t> g_closed{0};  // recordings finished (file closed) since boot
 
 tracking::SpscRing<tracking::Sample> g_ring;
+
+// One CSV row; a drive marker (gx NaN, see push_drive) as "#drv,<t>,<known>,<pct>".
+int format_row(char* out, const tracking::Sample& s, int64_t t0) {
+  const long long t = static_cast<long long>(s.t_us - t0);
+  if (std::isnan(s.gx)) return snprintf(out, 128, "#drv,%lld,%d,%d\n", t, int(s.gy), int(s.gz));
+  return snprintf(out, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n", t, s.gx, s.gy, s.gz, s.ax, s.ay,
+                  s.az);
+}
 std::atomic<int> g_cmd{0};  // 1 = start, 2 = stop
 std::atomic<bool> g_rec{false}, g_err{false};
 std::atomic<uint32_t> g_bytes{0};
@@ -251,8 +261,7 @@ void sd_task(void*) {
     tracking::Sample s;
     while (open && g_ring.pop(s)) {
       if (t0 < 0) t0 = s.t_us;
-      n += snprintf(buf + n, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n",
-                    static_cast<long long>(s.t_us - t0), s.gx, s.gy, s.gz, s.ax, s.ay, s.az);
+      n += format_row(buf + n, s, t0);
       g_rec_t_ms = millis();
       if (n >= kWriteBuf) write_out();
     }
@@ -262,8 +271,7 @@ void sd_task(void*) {
         // main loop stopped pushing before sending the command, so this drains everything
         while (g_ring.pop(s)) {
           if (t0 < 0) t0 = s.t_us;
-          n += snprintf(buf + n, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n",
-                        static_cast<long long>(s.t_us - t0), s.gx, s.gy, s.gz, s.ax, s.ay, s.az);
+          n += format_row(buf + n, s, t0);
           if (n >= kWriteBuf) write_out();
         }
         close_file();
@@ -349,6 +357,15 @@ bool recording() { return g_rec; }
 uint32_t closed_count() { return g_closed; }
 void notify_list_changed() { g_free_dirty = true; ++g_closed; }
 void push(const tracking::Sample& s) { if (g_rec) g_ring.push(s); }
+void push_drive(int64_t t_us, bool known, int pct) {
+  if (!g_rec) return;
+  tracking::Sample m;
+  m.t_us = t_us;
+  m.gx = NAN;
+  m.gy = known ? 1.0f : 0.0f;
+  m.gz = float(pct);
+  g_ring.push(m);
+}
 const char* rec_name() { return g_recname; }
 uint32_t rec_bytes() { return g_bytes; }
 uint32_t rec_seconds() { return (g_rec_t_ms - g_rec_t0_ms) / 1000; }
@@ -426,6 +443,19 @@ bool replay_next(tracking::Sample& s) {
     *nl = 0;
     char* line = g_rbuf + g_rpos;
     g_rpos = int(nl - g_rbuf) + 1;
+    if (strncmp(line, "#drv,", 5) == 0) {
+      long long t = 0;
+      int known = 0, pct = 0;
+      if (sscanf(line + 5, "%lld,%d,%d", &t, &known, &pct) == 3) {
+        s = tracking::Sample{};
+        s.t_us = t;
+        s.gx = NAN;
+        s.gy = float(known);
+        s.gz = float(pct);
+        return true;
+      }
+      continue;
+    }
     if (strncmp(line, "#cal,", 5) == 0) {
       g_cal_ok = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &g_cal[0], &g_cal[1], &g_cal[2],
                         &g_cal[3], &g_cal[4], &g_cal[5]) == 6;

@@ -2,12 +2,14 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <Preferences.h>
 #include <esp_now.h>
 
 #include <algorithm>
 #include <cstring>
 
 #include "app.h"
+#include "sdlog.h"
 
 #if __has_include("secrets.h")
 #define DRIVE_ENABLED 1
@@ -36,6 +38,41 @@ bool g_auto = false;
 bool g_held = false;
 int g_target = 0;
 tracking::StopProgram g_stop;
+// CAL: AUTO through these settings, each until the model learned 2 curves at it
+constexpr int kCal[] = {25, 40, 55, 70};
+constexpr int kCalSteps = sizeof kCal / sizeof kCal[0];
+constexpr int kCalCurves = 2;
+bool g_cal = false;
+int g_cal_step = 0, g_cal_n0 = 0;
+// the speed model (in g_pipe), kept per hub in NVS
+int g_model_hub = 0, g_model_saved_n = 0;
+bool g_was_replay = false, g_was_rec = false;
+bool g_drv_known = false;
+int g_drv_pct = 0;
+
+void model_key(int hub, char* k) { snprintf(k, 8, "h%d", hub); }
+void load_model(int hub) {
+  char k[8];
+  model_key(hub, k);
+  g_pipe.speed.reset();
+  Preferences p;
+  if (p.begin("speed", true)) {
+    const String t = p.getString(k, "");
+    if (t.length()) g_pipe.speed.load(t.c_str());
+    p.end();
+  }
+  g_model_hub = hub;
+  g_model_saved_n = g_pipe.speed.samples();
+}
+void save_model() {
+  char k[8];
+  model_key(g_model_hub, k);
+  Preferences p;
+  if (!p.begin("speed", false)) return;
+  p.putString(k, g_pipe.speed.save().c_str());
+  p.end();
+  g_model_saved_n = g_pipe.speed.samples();
+}
 uint32_t g_prog_ms = 0;
 uint16_t g_seq = 0;
 uint32_t g_next_send = 0;
@@ -117,6 +154,38 @@ void loop() {
       }
     }
   }
+  // the speed setting the hub runs at, for the locator (and the recording)
+  if (g_replay.loaded) {
+    g_was_replay = true;  // the replay feeds its own (#drv lines)
+  } else {
+    // after a replay (it may have learned from the recording): the saved model
+    if (g_was_replay || g_model_hub != g_settings.drive_hub) load_model(g_settings.drive_hub);
+    g_was_replay = false;
+    const bool known = linked() && g_hub.connected;
+    const int pct = !known ? 0 : (g_auto ? g_target : g_hub.effective);
+    g_pipe.set_drive(known, pct);
+    const bool rec = sdlog::recording();
+    if (known != g_drv_known || pct != g_drv_pct || (rec && !g_was_rec))
+      sdlog::push_drive(g_pipe.last_t_us(), known, pct);
+    g_was_rec = rec;
+    g_drv_known = known;
+    g_drv_pct = pct;
+    if (g_pipe.speed.samples() >= g_model_saved_n + 5) save_model();
+  }
+  // CAL: ends on STOP, AUTO off or a knob taking over
+  if (g_cal && (!g_auto || g_held)) g_cal = false;
+  if (g_cal && g_pipe.speed.samples() - g_cal_n0 >= kCalCurves) {
+    g_cal_n0 = g_pipe.speed.samples();
+    if (++g_cal_step >= kCalSteps) {
+      g_cal = false;
+      save_model();
+      set_target(g_settings.cruise);  // the stop program (if any) takes over from here
+    }
+  }
+  if (g_cal && g_target != kCal[g_cal_step]) {
+    g_target = kCal[g_cal_step];
+    g_next_send = 0;
+  }
   // the station program
   const float dt = g_prog_ms ? (now - g_prog_ms) / 1000.0f : 0.0f;
   g_prog_ms = now;
@@ -165,7 +234,26 @@ bool held() { return g_held; }
 bool program() {
   const bool any = (g_settings.auto_station && g_pipe.has_station()) || g_settings.auto_split ||
                    g_settings.auto_trail;
-  return g_auto && !g_held && any && !g_replay.loaded;
+  return g_auto && !g_held && any && !g_replay.loaded && !g_cal;
+}
+
+void start_cal() {
+  if (!linked() || !g_hub.connected) return;
+  set_auto(true);
+  g_cal = true;
+  g_cal_step = 0;
+  g_cal_n0 = g_pipe.speed.samples();
+}
+void stop_cal() { g_cal = false; }
+bool cal_active() { return g_cal; }
+int cal_pct() { return g_cal ? kCal[g_cal_step] : 0; }
+int cal_step() { return g_cal_step; }
+int cal_steps() { return kCalSteps; }
+int cal_done_here() { return g_cal ? g_pipe.speed.samples() - g_cal_n0 : 0; }
+int cal_curves() { return kCalCurves; }
+void forget_model() {
+  g_pipe.speed.reset();
+  save_model();
 }
 const tracking::StopProgram& stops() { return g_stop; }
 bool knob_took_over() { return g_knob_ms && millis() - g_knob_ms < kKnobShowMs; }
