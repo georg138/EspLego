@@ -1,4 +1,6 @@
-# Several trains, one stationary coordinator (map, control, schedules)
+# Several trains, one coordinator (map, control, schedules)
+
+Start with milestone 1 (existing hardware only); the phases after it are the long-term plan.
 
 ## Context
 Today a CoreS3 rides on one train and does everything itself: IMU, mapping, locating and the UI.
@@ -25,7 +27,69 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - `HubStatus` (controller → coordinator, 2 Hz): requested speed, effective speed, connected, battery.
   - `Servo` is internal; the servos are wired to the coordinator.
 
-## Phases (commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
+## Milestone 1 (now): one CoreS3 = tracker + coordinator, speed via the knob controller
+Only the existing hardware: the CoreS3 riding on the train (as today) and the ESP32 knob controller. No new boards, no servos, no train nodes. The CoreS3 locates its own train, as now, and sets that train's speed through the knob controller.
+
+```
+CoreS3 on the train (tracker + coordinator) --ESP-NOW Speed--> knob controller (ESP32, PlatformIO) --BLE--> hub
+                                            <--ESP-NOW HubStatus--
+```
+The tracker stays `env:cores3`. The multi-train `Fleet` (phase 1), the train nodes (phase 2), collision avoidance, servos and schedules come after this milestone.
+
+### M1. Link packets (`train-tracker/lib/link/`, host-tested)
+- **`Speed`** (CoreS3 → controller, 5 Hz and on change):
+  - magic/version, seq, hub (1–5);
+  - mode (manual/auto), target (−100..100), cap (0..100, 100 = none).
+- **`HubStatus`** (controller → broadcast, 2 Hz, per connected hub):
+  - hub, connected, mode, knob request;
+  - effective request, power %, battery V, "knob took over" flag.
+- Encode/decode with bounds and magic checks; tests for round trips and rejected garbage.
+
+### M2. Knob controller without ESPHome (phase 3b below, same board and wiring)
+- **First, the spike:** NimBLE to the hubs (2 for now, 5 if available) + Wi-Fi STA + ESP-NOW on the classic ESP32. Measure motor latency and BLE drops, then build the rest of 3b.
+- **Parity on the dev board**, then ESPHome is kept only as the fallback.
+
+### M3. ESP-NOW speed in the controller (phase 4 below, controller part)
+- **Speed control:** `control::Motor::set_auto(target, cap)`. A knob turn or press takes over (manual).
+- **Safety:** silence longer than 1.5 s in auto or with a cap → brake.
+- **Pairing:** `HubStatus` is broadcast; `Speed` is accepted only from the CoreS3 MAC in `secrets.h` (or, if unset, from the first sender, remembered in NVS).
+- **No deep sleep** while a coordinator is in auto for any hub.
+
+### M4. CoreS3: link and DRIVE controls
+- **`src/link.{h,cpp}`:**
+  - ESP-NOW started once Wi-Fi STA is connected (`src/net.cpp`), so it runs on the AP's channel; `WiFi.setSleep(false)`.
+  - Sends `Speed` and receives `HubStatus` into a small state struct read by the UI.
+- **Settings** (`src/settings.{h,cpp}`): `hub` (1–5, which hub this train is), and `cruise` (auto speed).
+- **DRIVE controls** on the MAP screen (`src/ui.cpp` `draw_map`):
+  - a bottom strip with − / STOP / + / AUTO;
+  - target speed and effective speed, hub battery and link state;
+  - "KNOB" when the knob has taken over.
+  - MANUAL means the CoreS3 sends no target (knob only); AUTO means the CoreS3 drives.
+- **Standby** (`src/standby.cpp`): no sleep while the link is up and the train is in AUTO or moving.
+
+### M5. Use the position: stop at a station
+- **Station:** on a frozen layout, a long press on MAP sets a station at the nearest track point (`GraphLocator::nearest`). Saved with the layout (`Pipeline::save_layout` text: a `station x y hdg` line).
+- **Distance to the station:** along the track ahead, on the route the train is located on (`located_route()`, the route map's elements), in a new pure helper in `lib/tracking/` (host-tested on the run 22 layout).
+- **Speed model, learned while driving in AUTO:**
+  - cm/s per % of target, from `curve_speed_cms` against the effective request in `HubStatus`;
+  - the stopping distance at a given speed, measured from STOP until the train stands (`yaw.stationary()`).
+- **AUTO with a station:**
+  - cruise; when the stopping distance plus a margin reaches the remaining distance, ramp the target down;
+  - stop, wait T s (setting, default 10 s), go on;
+  - log the stop error (cm) to tune.
+  - Only while the locator is sure; when unsure, keep cruising and don't stop.
+
+### Milestone 1 verification
+- `pio test -e native` (train-tracker and controller) passes; `pio run -e cores3` and the controller build.
+- **Spike numbers:** latency, BLE drops.
+- **Parity list on the dev board.**
+- **On the layout:**
+  - AUTO + slider move the train;
+  - a knob turn takes over and the CoreS3 shows KNOB;
+  - switching the CoreS3 off in AUTO stops the train within 1.5 s.
+- **With a station set:** 10 laps with a stop each, stop error reported (aim ±10 cm); unsure moments don't cause stops.
+
+## Later phases (after milestone 1; commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 
 ### 0. Measure: can one CoreS3 run 4 pipelines at 200 Hz?
 - Time `Pipeline::feed()` on the device (esp_timer around feed, mean/max shown on the INFO screen) during a replay of run 22.
