@@ -28,6 +28,11 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - `Servo` is internal; the servos are wired to the coordinator.
 
 ## Milestone 1 (now): one CoreS3 = tracker + coordinator, speed via the knob controller
+
+**Status 2026-12-06:** M1–M5 written, host-tested and building (trainlink
+f664298, controller 30bcc08, CoreS3 drive 7a7019d, station 8da74be). Nothing
+run on hardware yet: the spike numbers, the parity list and the on-layout
+checks below are open.
 Only the existing hardware: the CoreS3 riding on the train (as today) and the ESP32 knob controller. No new boards, no servos, no train nodes. The CoreS3 locates its own train, as now, and sets that train's speed through the knob controller.
 
 ```
