@@ -5,13 +5,13 @@ Today a CoreS3 rides on one train and does everything itself: IMU, mapping, loca
 The user wants:
 - up to 4 trains, each carrying only a cheap IMU node that streams raw IMU data: a Waveshare ESP32-S3-Matrix (€9.90 at BerryBase; ESP32-S3 + QMI8658C IMU, 25×25 mm);
 - a stationary CoreS3 coordinator that runs the tracking for every train, shows them all on one map, drives switch servos and runs schedules;
-- remote speed control and collision avoidance, sent over ESP-NOW to the ESPHome controller, which keeps the BLE links, knobs and power scaling.
+- remote speed control and collision avoidance, sent over ESP-NOW to the knob controller (the same ESP32 board, rewritten without ESPHome: phase 3b), which keeps the BLE links, knobs and power scaling.
 
 Branch `train-tracking`. New code lives under `train-tracker/` (it becomes the home of all three ESP-NOW endpoints) and `esphome/`.
 
 ## Architecture
 ```
-S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)--> ESPHome controller --BLE--> hubs
+S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode)--> knob controller (same ESP32 board, PlatformIO) --BLE--> hubs
                                        |  per train: Pipeline (shared layout)       <-- status (speed, connected, battery)
                                        |  servos (switches), MAP/TRAINS/SCHED UI
 ```
@@ -25,7 +25,7 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - `HubStatus` (controller → coordinator, 2 Hz): requested speed, effective speed, connected, battery.
   - `Servo` is internal; the servos are wired to the coordinator.
 
-## Phases (commit after each; order 0 → 1 → 3 → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
+## Phases (commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 
 ### 0. Measure: can one CoreS3 run 4 pipelines at 200 Hz?
 - Time `Pipeline::feed()` on the device (esp_timer around feed, mean/max shown on the INFO screen) during a replay of run 22.
@@ -98,19 +98,45 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - Speed commands (phase 4) work from the moving CoreS3 too; servos (phase 6) need it stationary.
   - These modes let phase 3 come before phase 2: order 0 → 1 → 3 (loopback + recordings) → 4 → 2/2a.
 
-### 4. Speed over ESP-NOW to the ESPHome controller
-- **Transport:**
-  - `esphome/common/espnow.yaml` uses ESPHome's `espnow:` component (present in 2026.9), with `on_receive` running a lambda that decodes `Speed`.
-  - The packet layout is shared as a small header `external_components/lwp3_hub/espnow_link.h`, a plain struct mirror of `lib/link/`.
-- **Per-hub control in `LWP3MotorNumber`:**
+### 3b. Knob controller without ESPHome (same ESP32 board and wiring)
+Plain PlatformIO/Arduino firmware replaces ESPHome on the existing knob controller, so phase 4 is written once, in C++, sharing `lib/link/` with the CoreS3. No Home Assistant, no web UI: remote control comes from the coordinator and the knobs.
+- **Project:** new `controller/` PlatformIO project at the repo root, board `esp32dev`, with `lib_extra_dirs = ../train-tracker/lib` for `link/`. The ESPHome configs stay as the fallback until the new firmware matches them on the dev board, then are retired.
+- **`controller/lib/lwp3/`:**
+  - `lwp3_protocol.{h,cpp}` moved over unchanged: it is plain C++, your own clean-room code.
+  - **A new `Hub` class on NimBLE-Arduino** (central, 5 connections plus scan; NimBLE uses less RAM than ESPHome's Bluedroid stack):
+    - connect by MAC, find the LWP3 characteristic, subscribe, parse Hub Attached I/O;
+    - write motor commands, re-sent until the hub's feedback confirms them;
+    - brake (127) on stop;
+    - read the hub's voltage sensor;
+    - reconnect with backoff; zero the motor when it disconnects.
+- **`controller/lib/control/` (pure C++, host-tested with Unity, like `train-tracker/test`):**
+  - `Motor`: the speed mapping from `lwp3_motor_number.cpp` (0 stays 0; 1..100 maps onto min..max power; % of `battery_full_voltage`, scaled up as the battery drains).
+  - Held-knob min/max adjust, saved and restored unless the configured values changed.
+  - The headlight mode for port B.
+  - Auto/cap/timeout (phase 4).
+  - `Knob`: encoder steps; press = stop; long presses (Knob 1 3 s: couple/uncouple all hubs; Knob 2 3 s: stop all); hold + turn Knob 2/3 to adjust that train's min/max with the train previewing it.
+  - LED patterns (status, battery); the Duplo stall reset (`esphome/hub1-stall.yaml`).
+  - The behaviour is taken from `esphome/controls.yaml`, `knob-package.yaml`, `hub-package.yaml` and `hub1-stall.yaml` (≈630 lines of YAML/lambdas). Each rule becomes a test.
+- **`controller/src/`:**
+  - GPIO per `docs/gpio_pinout.md`: 4 KY-040 knobs on RTC pins wired active-high, status LEDs.
+  - Deep sleep after inactivity with EXT1 `ANY_HIGH` wake on all 12 knob lines, battery sense, no sleep while a hub is moving.
+  - Preferences (NVS) for min/max; ArduinoOTA; serial log.
+  - `include/config.h`: hub MACs, min/max power, battery_full_v, light ports. Secrets in a gitignored `secrets.h`, as in the tracker.
+- **LEGO remotes:** ported later. They are compile-tested only in ESPHome and disabled in the dev config.
+- **Parity check before retiring ESPHome:** the README's "What it does" list, item by item, on the dev board.
+
+### 4. Speed over ESP-NOW to the knob controller
+- **Transport:** ESP-NOW in the new controller firmware, using `lib/link/` directly (`Speed` in, `HubStatus` out); the coordinator's MAC is in `secrets.h`.
+- **Per-hub control in `control::Motor`:**
   - New `set_auto(target, cap)`.
   - Effective request = auto ? min(target, cap) : min(knob request, cap).
   - Turning or pressing the knob drops the hub back to manual (knob wins), and the coordinator sees that in `HubStatus`.
 - **Safety:**
-  - With a cap set or the hub in auto mode, a coordinator silence longer than 1.5 s stops that hub (`brake()`).
+  - With a cap set or the hub in auto mode, a coordinator silence longer than 1.5 s stops that hub (brake).
   - Manual mode without a cap keeps running, as today.
-- **Status:** `HubStatus` is sent every 500 ms (interval) to the coordinator's MAC (a `peers:` entry from secrets).
-- **Early spike, before the rest of this phase:** classic ESP32 with 5 BLE links + Wi-Fi + ESP-NOW. Check that motor latency stays under 300 ms and that BLE doesn't drop.
+  - Host-tested.
+- **Status:** `HubStatus` every 500 ms: requested and effective speed, connected, battery.
+- **Early spike, at the start of 3b:** classic ESP32 with NimBLE (5 hub links) + Wi-Fi + ESP-NOW. Check that motor latency stays under 300 ms and that BLE doesn't drop.
 - **UI:** the coordinator's TRAINS screen gets a speed slider, STOP and AUTO/MANUAL per train, plus STOP ALL.
 
 ### 5. Collision avoidance (pure C++ `lib/coord/`, host-tested)
@@ -156,16 +182,17 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - `src/servo.cpp`
 - **Train node:** new `src/node/` (`qmi8658.{h,cpp}`, `main.cpp`).
 - **Build and docs:** `platformio.ini` (envs `s3matrix`, `coordinator`); README and HOWTO.
-- **ESPHome controller:**
-  - `external_components/lwp3_hub/number/lwp3_motor_number.{h,cpp}` (auto/cap/timeout)
-  - new `esphome/common/espnow.yaml`, included by both top-level configs
-  - `esphome/secrets.yaml.example` (coordinator MAC)
+- **Knob controller (new PlatformIO project `controller/`):**
+  - `lib/lwp3/` (from `external_components/lwp3_hub/lwp3_protocol.{h,cpp}`, plus a new NimBLE `Hub`)
+  - `lib/control/` (`Motor`, `Knob`, auto/cap/timeout), `test/`
+  - `src/main.cpp`, `include/config.h`, `include/secrets.h.example`
+  - ESPHome (`esphome/`, `external_components/`): kept as the fallback, retired after the parity check; then `AGENTS.md`/README updated
 
 ## Verification
 - **Every phase:**
   - `pio test -e native` passes;
   - `pio run -e cores3 -e coordinator -e s3matrix` builds;
-  - `esphome compile esphome/train-controller-dev.yaml`.
+  - from phase 3b: `pio test -e native` and `pio run -e esp32dev` in `controller/`.
 - **Phase 0:** feed time measured on the device, numbers reported.
 - **Phase 2a:** the IMU comparison above.
 - **Phase 3 test modes:** the CoreS3 on a train in loopback learns and locates as the standalone tracker does (same run, same result); with 2 recordings added, MAP shows 3 dots and the frame time stays under budget; a second CoreS3 node streams with loss < 1%.
@@ -173,6 +200,10 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - one S3-Matrix on a train: the coordinator shows rate ≈200 Hz and loss < 1%;
   - MAP learns the layout like the onboard tracker did;
   - a recording replays to the same result.
+- **Phase 3b:**
+  - host tests for every rule taken from the YAML;
+  - the spike numbers;
+  - the parity list on the dev board (knobs, long presses, min/max adjust and restore, LEDs, battery scaling, brake, stall reset, sleep and wake on a knob, OTA).
 - **Phase 4:**
   - the slider moves the train;
   - a knob turn takes over;
@@ -198,18 +229,18 @@ If A2 is chosen:
 - The node becomes a NimBLE peripheral with one notify characteristic, and the coordinator a central that connects to known MACs.
 - Phase 0 also measures the BLE + ESP-NOW coexistence on the CoreS3.
 
-### B. Link: coordinator → ESPHome controller
+### B. Link: coordinator → knob controller (rewritten without ESPHome, phase 3b)
 - **B1: ESP-NOW (recommended, as planned).** The controller's Wi-Fi is on anyway, so it leaves the BLE side alone. Both ends are on mains power.
 - **B2: BLE.** Advised against: the controller already holds 5 hub connections plus scanning, and the scan window had to be tuned for dropouts. A dropped link stops trains in AUTO.
-- **B3: HTTP to the ESPHome web_server REST API.** No new controller code, but latency is higher, and a timeout or stop needs the controller to notice the silence (still a small change).
+- **B3: HTTP to the ESPHome web_server REST API.** Dropped together with ESPHome (phase 3b).
 
-- **B4: Coordinator owns the hubs; the ESPHome box becomes a knob remote.** For later, if B1 proves unreliable or schedules mean the coordinator drives most of the time.
+- **B4: Coordinator owns the hubs; the knob controller becomes a knob remote.** For later, if B1 proves unreliable or schedules mean the coordinator drives most of the time.
   - Coordinator → hubs over BLE (NimBLE-Arduino). Reuse `external_components/lwp3_hub/lwp3_protocol.{h,cpp}`, which is plain C++ (check the license split first: the files under `external_components/` are GPLv3).
-  - The BLE handling must be rewritten: `lwp3_hub.cpp` is built on ESPHome's `ble_client`. Same for the speed mapping, battery scaling, min/max storage, brake and reconnects; the stall reset for the Duplo too.
-  - The ESPHome box keeps its knobs, LEDs and battery with deep sleep, and sends knob turns/presses to the coordinator over ESP-NOW. Its BLE, hub packages and `LWP3MotorNumber` go.
+  - After phase 3b this is mostly moving `controller/lib/lwp3` and `lib/control` onto the CoreS3.
+  - The knob controller keeps its knobs, LEDs and battery with deep sleep, and sends knob turns/presses to the coordinator over ESP-NOW. Its hub links go.
   - Gains: one place for speed and safety (collision caps act directly on the hubs, nothing to arbitrate between devices); exact power known for the speed model. A lost remote link is harmless.
-  - Costs: rework of proven code; the coordinator's one radio carries BLE to 5 hubs + ESP-NOW from 4 nodes + Wi-Fi next to 4 pipelines (measure); Home Assistant and the web UI go, or come back via MQTT.
-  - Removing ESPHome entirely (knobs on the CoreS3) is not planned: 12 knob lines need an I/O expander, and it loses the handheld remote.
+  - Costs: rework of proven code; the coordinator's one radio carries BLE to 5 hubs + ESP-NOW from 4 nodes + Wi-Fi next to 4 pipelines (measure).
+  - Moving the knobs onto the CoreS3 is not planned: 12 knob lines need an I/O expander, and it loses the handheld remote.
 
 ### C. Powering the train node (5 V via USB-C or the 5V pin)
 - **C1: From the LEGO hub's port output.**
