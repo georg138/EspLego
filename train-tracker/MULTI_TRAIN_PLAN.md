@@ -25,7 +25,7 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - `HubStatus` (controller → coordinator, 2 Hz): requested speed, effective speed, connected, battery.
   - `Servo` is internal; the servos are wired to the coordinator.
 
-## Phases (commit after each)
+## Phases (commit after each; order 0 → 1 → 3 → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 
 ### 0. Measure: can one CoreS3 run 4 pipelines at 200 Hz?
 - Time `Pipeline::feed()` on the device (esp_timer around feed, mean/max shown on the INFO screen) during a replay of run 22.
@@ -91,6 +91,12 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - The existing `draw_map` (`src/ui.cpp`), with one dot per train in its colour and its name/speed beside it.
   - The FREEZE and RESET logic moves to `Fleet`.
 - The existing screens (YAW/SEG/LAP…) get a train selector (◀ name ▶) and show that train's `Pipeline`.
+- **Test modes (no train boards needed; build flags of `env:coordinator`):**
+  - **Own IMU as train 0 (loopback):** the CoreS3 rides on a train. `src/imu_task.cpp` samples are packed into `link::Imu` packets and pushed straight into train 0's receive path (decode, dedupe by seq, ring), the radio skipped. Everything after that runs as with real nodes. Option: drop or repeat packets on purpose to test loss handling.
+  - **Recordings as virtual trains:** up to 3 recorded runs (REC screen: "add as train") are fed as trains 1–3 in real time alongside the live train. Tests MAP with several dots, the train selector, the CPU load of 4 pipelines (phase 0 on the device), and phase 5 against virtual trains. Only runs recorded on the current layout fit it.
+  - **A second CoreS3 as a train node:** `env:cores3-node` builds the phase 2 node firmware for the CoreS3's BMI270, streaming over ESP-NOW. Tests the real radio link (loss, repeated batches, gaps, beacon/pairing) before the S3-Matrix boards arrive.
+  - Speed commands (phase 4) work from the moving CoreS3 too; servos (phase 6) need it stationary.
+  - These modes let phase 3 come before phase 2: order 0 → 1 → 3 (loopback + recordings) → 4 → 2/2a.
 
 ### 4. Speed over ESP-NOW to the ESPHome controller
 - **Transport:**
@@ -162,6 +168,7 @@ S3-Matrix x4 --ESP-NOW (IMU batches)--> CoreS3 coordinator --ESP-NOW (speed/mode
   - `esphome compile esphome/train-controller-dev.yaml`.
 - **Phase 0:** feed time measured on the device, numbers reported.
 - **Phase 2a:** the IMU comparison above.
+- **Phase 3 test modes:** the CoreS3 on a train in loopback learns and locates as the standalone tracker does (same run, same result); with 2 recordings added, MAP shows 3 dots and the frame time stays under budget; a second CoreS3 node streams with loss < 1%.
 - **Phase 2/3:**
   - one S3-Matrix on a train: the coordinator shows rate ≈200 Hz and loss < 1%;
   - MAP learns the layout like the onboard tracker did;
