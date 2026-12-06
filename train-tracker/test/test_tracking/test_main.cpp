@@ -802,8 +802,8 @@ void test_recorded_run_022_figure8() {
 // ---------------- combined layout ----------------
 
 // Run 22 drives the upper loop, the lower loop, then both by turns. The lower
-// loop shares no curve with the upper one and waits; the switching lap shares
-// curves with both and joins all three into one layout.
+// loop shares no curve with the upper one: it is placed by the loop NewTrack
+// drew for it (see run 27); the switching lap shares curves with both.
 void test_layout_combines_run_022() {
   Pipeline p;
   std::vector<Segment> v;
@@ -811,7 +811,7 @@ void test_layout_combines_run_022() {
   replay_into(p, "run_022.csv", &v, [&](const Pipeline& q) {
     if (q.layout.routes().size() == 2 && placed_after_two < 0) placed_after_two = q.layout.placed_count();
   });
-  TEST_ASSERT_EQUAL_INT(1, placed_after_two);  // upper placed, lower waits
+  TEST_ASSERT_EQUAL_INT(2, placed_after_two);  // the lower one by its drawn loop
   TEST_ASSERT_EQUAL_INT(3, int(p.layout.routes().size()));
   TEST_ASSERT_EQUAL_INT(3, p.layout.placed_count());
   // The figure 8 is about 1.9 x 1.8 m (the upper loop alone 1.7 x 1.1)
@@ -1553,6 +1553,53 @@ void test_figure8_reversed_run_026() {
   TEST_ASSERT_EQUAL_INT(0, int(q.layout.routes().size()));
 }
 
+
+// Run 27: the reversed figure 8 again, upper loop, then the lower one, back
+// and forth, but never the lap through both by turns twice: the lower loop
+// shares no curve with the upper one. It is placed by the loop NewTrack drew
+// for it, snapped onto the junction: the same graph as run 22's.
+static void check_figure8_graph(const TrackGraph& G) {
+  TEST_ASSERT_EQUAL_INT(2, int(G.switches().size()));
+  TEST_ASSERT_TRUE(std::hypot(G.switches()[0].x - G.switches()[1].x,
+                              G.switches()[0].y - G.switches()[1].y) < 1.0f);
+  TEST_ASSERT_EQUAL_INT(0, G.unexplored());
+  int upper = 0, lower = 0, joint = 0;
+  for (const auto& r : G.runs()) {
+    TEST_ASSERT_FALSE(r.loop);
+    TEST_ASSERT_TRUE(r.closure_cm < 2.0f);
+    if (r.pieces.empty()) ++joint;
+    else if (r.pa == 2 && r.pb == 2) ++upper;
+    else if (r.pa == 1 && r.pb == 1) ++lower;
+  }
+  TEST_ASSERT_EQUAL_INT(1, joint);
+  TEST_ASSERT_EQUAL_INT(1, upper);
+  TEST_ASSERT_EQUAL_INT(1, lower);
+}
+
+void test_lower_loop_placed_by_trail_run_027() {
+  Pipeline p;
+  std::vector<Segment> v;
+  double placed_at = 0;
+  int sure_after = 0, checks = 0;
+  replay_into(p, "run_027.csv", &v, [&](const Pipeline& q) {
+    const double t = q.last_t_us() / 1e6 - 1.5;
+    if (!placed_at && q.layout.placed_count() == 2) placed_at = t;
+    if (placed_at && t > placed_at + 2 && q.sample_count() % 200 == 0) {
+      ++checks;
+      sure_after += q.gloc.sure();
+    }
+  });
+  printf("run 27: both loops placed at %.1f s, sure %d of %d s after\n", placed_at, sure_after, checks);
+  TEST_ASSERT_TRUE(placed_at > 0 && placed_at < 50);  // the lower loop's first lap: 48.5 s
+  check_figure8_graph(p.layout.graph());
+  TEST_ASSERT_GREATER_THAN(checks / 2, sure_after);
+  // saved and loaded: placed by its guide again
+  Pipeline r;
+  TEST_ASSERT_TRUE(r.load_layout(p.save_layout()));
+  TEST_ASSERT_EQUAL_INT(2, r.layout.placed_count());
+  check_figure8_graph(r.layout.graph());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1609,5 +1656,6 @@ int main() {
   RUN_TEST(test_stops_before_switches);
   RUN_TEST(test_switch_distance_on_run_022);
   RUN_TEST(test_figure8_reversed_run_026);
+  RUN_TEST(test_lower_loop_placed_by_trail_run_027);
   return UNITY_END();
 }

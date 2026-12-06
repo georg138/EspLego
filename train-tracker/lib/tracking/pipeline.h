@@ -110,6 +110,10 @@ class Pipeline : public StopSource {
   TrackLayout::AddResult last_add_ = TrackLayout::REFRESHED;
   void pool_radius(Segment& s);
   void learn_scale();
+  // An unplaced route that NewTrack has drawn as a closed loop (the figure
+  // 8's other loop, sharing no curve with the first): placed by that loop.
+  void place_by_trails();
+  int closed_trails_ = 0;
   uint32_t lapfind_laps_ = 0;
   void locate();
   bool place_on(const TrackMap& m, int newest, float* x, float* y, float* hdg) const;

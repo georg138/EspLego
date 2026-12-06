@@ -66,6 +66,21 @@ TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   if (!m.valid()) return REFRESHED;
   int i = find(m);
   if (i >= 0) {
+    if (i == ref_) {
+      // the layout frame is route 0's own: a new reading of it shifts it a
+      // little; guides (drawn in the old frame) move with it
+      Route nb;
+      nb.map = m;
+      if (place(nb, r_[i])) {  // new frame -> old (r_[i] is the identity)
+        for (auto& r : r_)
+          for (auto& g : r.guide) {
+            const float dx = g.x - nb.tx, dy = g.y - nb.ty;
+            g.x = nb.c * dx + nb.s * dy;
+            g.y = -nb.s * dx + nb.c * dy;
+            g.h -= std::atan2(nb.s, nb.c) / kRad;
+          }
+      }
+    }
     r_[i].map = m;
     r_[i].stamp = stamp;
     ++r_[i].seen;
@@ -117,10 +132,186 @@ TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   return r_.back().placed ? ADDED : UNPLACED;
 }
 
+bool TrackLayout::set_guide(int i, const std::vector<GuidePt>& pts) {
+  if (i < 0 || i >= int(r_.size()) || pts.size() < 8) return false;
+  r_[i].guide = pts;
+  rebuild();
+  return r_[i].placed;
+}
+
+// Route b (unplaced) onto its guide: every start x heading pairing of its
+// first point with a guide point, the best refined by a few rounds of
+// nearest points + best rigid fit (as place()); then snapped onto a switch's
+// straight route of graph g it passes.
+bool TrackLayout::place_by_guide(Route& b, const TrackGraph& g) {
+  const auto& G = b.guide;
+  if (G.size() < 8 || !b.map.valid()) return false;
+  std::vector<GuidePt> q;  // the route's own points, ~6 cm apart
+  std::vector<int> qe;     // ...and their element
+  for (int e = 0; e < int(b.map.elems().size()); e++) {
+    const float len = b.map.elems()[e].len_cm;
+    const int n = std::max(1, int(len / 6.0f));
+    for (int k = 0; k < n; k++) {
+      GuidePt pt;
+      b.map.point_at(e, float(k) / n, &pt.x, &pt.y, &pt.h);
+      q.push_back(pt);
+      qe.push_back(e);
+    }
+  }
+  if (q.size() < 8) return false;
+  auto nearest2 = [&](float x, float y) {
+    float best = 1e18f;
+    for (const auto& gp : G) best = std::min(best, (gp.x - x) * (gp.x - x) + (gp.y - y) * (gp.y - y));
+    return best;
+  };
+  auto score = [&](float c, float s, float tx, float ty) {
+    double e = 0;
+    for (const auto& p : q) e += nearest2(c * p.x - s * p.y + tx, s * p.x + c * p.y + ty);
+    return float(std::sqrt(e / q.size()));
+  };
+  float bc = 1, bs = 0, btx = 0, bty = 0, be = 1e9f;
+  for (const auto& gp : G) {
+    const float th = (gp.h - q[0].h) * kRad, c = std::cos(th), s = std::sin(th);
+    const float tx = gp.x - (c * q[0].x - s * q[0].y), ty = gp.y - (s * q[0].x + c * q[0].y);
+    const float e = score(c, s, tx, ty);
+    if (e < be) {
+      be = e;
+      bc = c, bs = s, btx = tx, bty = ty;
+    }
+  }
+  for (int it = 0; it < 6; it++) {  // nearest guide point per route point, best rigid fit
+    std::vector<float> px, py, qx, qy;
+    for (const auto& p : q) {
+      const float x = bc * p.x - bs * p.y + btx, y = bs * p.x + bc * p.y + bty;
+      float best = 1e18f;
+      const GuidePt* m = nullptr;
+      for (const auto& gp : G) {
+        const float d = (gp.x - x) * (gp.x - x) + (gp.y - y) * (gp.y - y);
+        if (d < best) {
+          best = d;
+          m = &gp;
+        }
+      }
+      px.push_back(m->x), py.push_back(m->y), qx.push_back(p.x), qy.push_back(p.y);
+    }
+    const int n = int(px.size());
+    float cpx = 0, cpy = 0, cqx = 0, cqy = 0;
+    for (int k = 0; k < n; k++) cpx += px[k], cpy += py[k], cqx += qx[k], cqy += qy[k];
+    cpx /= n, cpy /= n, cqx /= n, cqy /= n;
+    float dot = 0, cross = 0;
+    for (int k = 0; k < n; k++) {
+      const float ax = px[k] - cpx, ay = py[k] - cpy, bx = qx[k] - cqx, by = qy[k] - cqy;
+      dot += bx * ax + by * ay;
+      cross += bx * ay - by * ax;
+    }
+    const float th = std::atan2(cross, dot);
+    bc = std::cos(th), bs = std::sin(th);
+    btx = cpx - (bc * cqx - bs * cqy), bty = cpy - (bs * cqx + bc * cqy);
+  }
+  be = score(bc, bs, btx, bty);
+  if (be > p_.guide_fit_cm) return false;
+  // snap: the switch whose straight route one of its straights passes
+  // nearest, along it
+  float sd = p_.snap_cm, sdh = 0, sox = 0, soy = 0, spx = 0, spy = 0;
+  bool snap = false;
+  int se = -1, sw = -1;
+  for (int wi = 0; wi < int(g.switches().size()); wi++) {
+    const auto& w = g.switches()[wi];
+    const float ux = std::cos(w.th * kRad), uy = std::sin(w.th * kRad);
+    for (size_t qi = 0; qi < q.size(); qi++) {
+      const auto& p = q[qi];
+      const auto& el = b.map.elems()[qe[qi]];
+      if (el.curve || el.len_cm < 10.0f) continue;  // a switch's straight route lies on a straight
+      const float x = bc * p.x - bs * p.y + btx, y = bs * p.x + bc * p.y + bty;
+      const float h = p.h + std::atan2(bs, bc) / kRad;
+      const float along = (x - w.x) * ux + (y - w.y) * uy;
+      if (along < -5.0f || along > 30.0f) continue;
+      const float across = -(x - w.x) * uy + (y - w.y) * ux;
+      float dh = std::remainder(w.th - h, 360.0f);
+      if (std::fabs(dh) > 90) dh = std::remainder(w.th + 180 - h, 360.0f);  // driven the other way
+      if (std::fabs(dh) > p_.snap_deg || std::fabs(across) >= sd) continue;
+      sd = std::fabs(across);
+      snap = true;
+      sdh = dh, spx = x, spy = y;
+      sox = uy * across, soy = -ux * across;  // back onto the axis
+      se = qe[qi];
+      sw = wi;
+    }
+  }
+  if (snap) {  // turn by sdh about the point, then shift it onto the axis
+    const float r = sdh * kRad, rc = std::cos(r), rs = std::sin(r);
+    const float nc = rc * bc - rs * bs, ns = rs * bc + rc * bs;
+    const float tx = btx - spx, ty = bty - spy;
+    btx = rc * tx - rs * ty + spx + sox;
+    bty = rs * tx + rc * ty + spy + soy;
+    bc = nc, bs = ns;
+    // ...and along it, so its straight covers the straight routes of every
+    // switch on that line (the figure 8's junction: two, toe to toe, its
+    // straight exactly their two straight routes)
+    const auto& w0 = g.switches()[sw];
+    const float ux = std::cos(w0.th * kRad), uy = std::sin(w0.th * kRad);
+    auto along = [&](float x, float y) { return (x - w0.x) * ux + (y - w0.y) * uy; };
+    float x0, y0, h0, x1, y1, h1;
+    b.map.point_at(se, 0, &x0, &y0, &h0);
+    b.map.point_at(se, 1, &x1, &y1, &h1);
+    float a0 = along(bc * x0 - bs * y0 + btx, bs * x0 + bc * y0 + bty);
+    float a1 = along(bc * x1 - bs * y1 + btx, bs * x1 + bc * y1 + bty);
+    if (a0 > a1) std::swap(a0, a1);
+    float lo = 1e9f, hi = -1e9f;
+    for (const auto& w : g.switches()) {
+      const float across = -(w.x - w0.x) * uy + (w.y - w0.y) * ux;
+      const float dth = std::remainder(w.th - w0.th, 180.0f);
+      if (std::fabs(across) > 10.0f || std::fabs(dth) > 15.0f) continue;
+      const float t0 = along(w.x, w.y);
+      const float t1 = t0 + 25.6f * (std::cos((w.th - w0.th) * kRad) > 0 ? 1.0f : -1.0f);
+      lo = std::min(lo, std::min(t0, t1));
+      hi = std::max(hi, std::max(t0, t1));
+    }
+    // shift d so that [lo, hi] lies in [a0 + d, a1 + d], as little as
+    // possible; too short to hold them all: centred on them
+    float d;
+    if (hi - lo <= a1 - a0) d = std::min(std::max(0.0f, hi - a1), lo - a0);
+    else d = 0.5f * ((lo + hi) - (a0 + a1));
+    btx += d * ux;
+    bty += d * uy;
+  }
+  // a loop passing no switch of the layout is no branch of it (a rebuilt
+  // track: an oval driven on the figure 8's saved layout); snapped, it must
+  // still lie on what was drawn
+  if (!snap || score(bc, bs, btx, bty) > p_.guide_fit_cm) return false;
+  b.c = bc, b.s = bs, b.tx = btx, b.ty = bty;
+  b.placed = b.by_guide = true;
+  return true;
+}
+
 void TrackLayout::rebuild() {
   // Each rebuild lays a route out afresh (its own start and rotation), so
   // place everything again from the first route on.
   place_all();
+  // routes still unplaced but drawn: by their guide, snapped onto the
+  // switches of the graph the others give; then others onto them
+  bool guided = false;
+  for (const auto& r : r_) guided |= !r.placed && !r.guide.empty();
+  if (guided) {
+    std::vector<TrackGraph::RouteView> views;
+    for (const auto& r : r_)
+      if (r.placed) views.push_back({&r.map, r.c, r.s, r.tx, r.ty});
+    TrackGraph g;
+    g.build(views);
+    for (auto& r : r_)
+      if (!r.placed && !r.guide.empty()) place_by_guide(r, g);
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (auto& b : r_) {
+        if (b.placed) continue;
+        for (const auto& a : r_)
+          if (a.placed && &a != &b && place(b, a)) {
+            changed = true;
+            break;
+          }
+      }
+    }
+  }
   update_frame();
   merge();
   std::vector<TrackGraph::RouteView> views;
@@ -203,7 +394,7 @@ bool TrackLayout::place(Route& b, const Route& a) {
 }
 
 void TrackLayout::place_all() {
-  for (auto& r : r_) r.placed = false;
+  for (auto& r : r_) r.placed = r.by_guide = false;
   ref_ = r_.empty() ? -1 : 0;
   if (ref_ < 0) return;
   Route& ref = r_[ref_];
@@ -400,6 +591,15 @@ std::string TrackLayout::save() const {
     snprintf(b, sizeof b, "route %u %d\n", unsigned(r.stamp), r.seen);
     out += b;
     r.map.save(&out);
+    if (!r.guide.empty()) {
+      snprintf(b, sizeof b, "guide %d", int(r.guide.size()));
+      out += b;
+      for (const auto& g : r.guide) {
+        snprintf(b, sizeof b, " %.1f %.1f %.1f", g.x, g.y, g.h);
+        out += b;
+      }
+      out += "\n";
+    }
   }
   return out;
 }
@@ -425,6 +625,21 @@ bool TrackLayout::load(const std::string& text) {
     if (!r.map.load(&p)) {
       clear();
       return false;
+    }
+    int ng = 0;
+    used = 0;
+    if (sscanf(p, "guide %d%n", &ng, &used) == 1 && used > 0 && ng > 0 && ng < 1000) {
+      p += used;
+      for (int k = 0; k < ng; k++) {
+        GuidePt g;
+        if (sscanf(p, " %f %f %f%n", &g.x, &g.y, &g.h, &used) != 3) {
+          clear();
+          return false;
+        }
+        p += used;
+        r.guide.push_back(g);
+      }
+      while (*p == ' ' || *p == '\n') ++p;
     }
     r.sig = signature(r.map);
     r.stamp = stamp;

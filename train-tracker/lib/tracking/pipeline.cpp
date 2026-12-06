@@ -311,6 +311,37 @@ Radius Pipeline::live_radius(bool* certain) const {
   return seg.live_radius(certain);
 }
 
+void Pipeline::place_by_trails() {
+  const auto& R = layout.routes();
+  for (int i = 0; i < int(R.size()); i++) {
+    if (R[i].placed || !R[i].map.valid()) continue;
+    // its turning: + left (net heading over the lap)
+    float turn = 0;
+    for (const auto& e : R[i].map.elems()) turn += e.turn_deg;
+    const float len = R[i].map.length_cm();
+    for (const auto& t : fresh.trails()) {
+      if (!t.closed || int(t.pts.size()) - t.loop_from < 8) continue;
+      float tl = 0, tt = 0;
+      for (size_t k = t.loop_from + 1; k < t.pts.size(); k++) {
+        const auto &a = t.pts[k - 1], &b = t.pts[k];
+        tl += std::hypot(b.x - a.x, b.y - a.y);
+        tt += std::remainder(b.h - a.h, 360.0f);
+      }
+      if (tt * turn <= 0 || tl < 0.7f * len || tl > 1.3f * len) continue;
+      std::vector<TrackLayout::GuidePt> g;
+      for (size_t k = t.loop_from; k < t.pts.size(); k += 3) g.push_back({t.pts[k].x, t.pts[k].y, t.pts[k].h});
+      if (layout.set_guide(i, g)) {
+        ++layout_version_;
+        unplaced_laps_ = 0;
+        last_add_ = TrackLayout::ADDED;
+        gloc.set_graph(layout.graph());
+        fresh.recheck(gloc);
+        return;  // the routes changed: once at a time
+      }
+    }
+  }
+}
+
 void Pipeline::clear_map() {
   lapfind.reset();
   lapfind_laps_ = 0;
@@ -327,6 +358,7 @@ void Pipeline::clear_map() {
   loc_route_ = loc_curve_ = -1;
   recent_.clear();
   have_last_ = false;
+  closed_trails_ = 0;
 }
 
 void Pipeline::reset() {
@@ -349,6 +381,7 @@ void Pipeline::reset() {
   loc_route_ = loc_curve_ = -1;
   recent_.clear();
   have_last_ = false;
+  closed_trails_ = 0;
   curve_speed_cms_ = 0;
   segments_.clear();
   seg_total_ = n_ = 0;
@@ -380,7 +413,15 @@ void Pipeline::feed(const Sample& s) {
   {
     uint8_t kind = TrackGraph::STRAIGHT;
     if (st != SegType::STRAIGHT) kind = live_radius(nullptr) == Radius::R56 ? TrackGraph::R56 : TrackGraph::R40;
-    if (!frozen_) fresh.update(dt, yaw.heading_deg(), curve_speed_cms_, kind, !yaw.stationary(), gloc);
+    if (!frozen_) {
+      fresh.update(dt, yaw.heading_deg(), curve_speed_cms_, kind, !yaw.stationary(), gloc);
+      int closed = 0;
+      for (const auto& t : fresh.trails()) closed += t.closed;
+      if (closed != closed_trails_) {
+        closed_trails_ = closed;
+        if (closed) place_by_trails();
+      }
+    }
   }
 
   Segment out;
@@ -404,6 +445,7 @@ void Pipeline::feed(const Sample& s) {
           ++layout_version_;
           gloc.set_graph(layout.graph());
           fresh.recheck(gloc);
+          if (last_add_ == TrackLayout::UNPLACED) place_by_trails();
         }
       }
       recent_.push_back(*lapfind.newest());

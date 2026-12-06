@@ -35,6 +35,15 @@ class TrackLayout {
     // curve misread, a straight a piece off) is that route, not a new one.
     float on_cm = 15.0f;
     float on_share = 0.95f;
+    // A route sharing no curves with the layout, placed by a guide (the loop
+    // NewTrack drew for it by dead reckoning, 10-25 cm off): fitted to it
+    // within guide_fit_cm rms, then snapped onto the straight route of the
+    // switch it passes (within snap_cm / snap_deg) so the graph links it.
+    float guide_fit_cm = 25.0f;
+    float snap_cm = 30.0f, snap_deg = 25.0f;
+  };
+  struct GuidePt {
+    float x, y, h;  // layout frame
   };
   // The merged layout, display frame: each piece of track once, branches
   // where a route leaves the others (at its switches).
@@ -50,6 +59,8 @@ class TrackLayout {
     float c = 1, s = 0, tx = 0, ty = 0;  // route frame -> layout frame
     uint32_t stamp = 0;                  // when last found
     int seen = 1;                        // laps found as this route (also misread or reversed)
+    std::vector<GuidePt> guide;          // where it was drawn (layout frame), if anywhere
+    bool by_guide = false;               // placed by its guide (not by shared curves)
   };
 
   void set_params(const Params& p) { p_ = p; }
@@ -68,6 +79,9 @@ class TrackLayout {
     FULL,       // a new route, but max_routes routes all placed: not added
   };
   AddResult add(const TrackMap& m, uint32_t stamp);
+  // Where route i lies, as drawn (a closed NewTrack loop): placed by it if
+  // shared curves cannot. True if it is placed now.
+  bool set_guide(int i, const std::vector<GuidePt>& pts);
 
   const std::vector<Route>& routes() const { return r_; }
   int placed_count() const;
@@ -106,6 +120,7 @@ class TrackLayout {
   static std::vector<int> curves(const TrackMap& m);  // curve element indices
   static Key key(const TrackMap::Elem& e);
   bool place(Route& b, const Route& a);  // b onto placed a
+  bool place_by_guide(Route& b, const TrackGraph& g);
   void place_all();
   void update_frame();
   void merge();

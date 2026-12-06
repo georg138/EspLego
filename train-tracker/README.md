@@ -296,11 +296,20 @@ sequence. A route is placed onto the routes already placed through the
 longest run of curves they share (same direction, pieces, kink flag; at
 least 2, their points spread over 30 cm): the start and end points of the
 matched curves give the best-fit rotation and shift (rms misfit at most 15
-cm, else it is not the same track). A route sharing nothing with them waits
-until one that links them is found. On run 22's figure 8 the upper loop
-comes first, the lower loop waits, and the switching lap (sharing 5 curves
-with the upper loop and both half circles with the lower one) joins all three
-into one 1.9 x 1.8 m layout. The whole layout is turned so its diameter is
+cm, else it is not the same track). A route sharing nothing with them is
+placed by where it was drawn: when the train left the known track and
+drove round a loop, the new-track loop (below) is where that route lies. Its
+pieces are fitted onto the drawn loop (25 cm rms at most), then snapped
+onto the switch it passes straight (turned and shifted onto its axis, and
+slid along so its straight covers every switch on that line: the figure
+8's junction is two switches toe to toe). A loop passing no switch of the
+layout is not placed (a rebuilt track: MAP says "layout changed?"). The
+drawn points are kept with the route (saved), so it is placed the same way
+after every rebuild and reboot. Otherwise it waits until a route that links
+them is found. On run 22's and run 27's figure 8 the lower loop is placed
+this way as soon as its lap is found; on run 22 the switching lap (sharing
+5 curves with the upper loop and both half circles with the lower one) then
+confirms it: one 1.9 x 1.8 m layout. The whole layout is turned so its diameter is
 horizontal. MAP draws it merged: the routes one after the other, routes with
 fewer switches first, each only where it is not on track already drawn
 (within 8 cm, same direction, sampled every 3 cm). So every piece of track
@@ -366,8 +375,8 @@ reseeds when it has not been sure for 3 s with the best worse than 15 deg
 settles fast for its first ~4 s (0.5/s), then slowly (0.05/s).
 New track, drawn as soon as the train leaves the known track
 (`lib/tracking/new_track`), long before a lap through it is found and placed
-(run 22: the lower loop shares no curve with the upper one, so no lap places
-it until the switching laps). One pose by dead reckoning (gyro heading minus
+(run 22: the lower loop shares no curve with the upper one, so no shared
+curves place it; its drawn loop does, once its lap is found). One pose by dead reckoning (gyro heading minus
 the locator's offset, the speed in curves, x1.12 on straights), held on
 track: on the graph's track it is put back onto the nearest track running
 its way each step, and in curves the heading moves it along, so it stays
