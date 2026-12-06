@@ -2,6 +2,7 @@
 // coordinator can drive a hub over ESP-NOW (AUTO) until a knob takes over.
 // The behaviour lives in lib/control (Panel, host-tested); this file wires it
 // to the hardware.
+#include <cstring>
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -115,6 +116,19 @@ void handle_inputs(uint32_t now) {
     else if (now - g_both_since > 3000) radio::start_ota();
   } else {
     g_both_since = 0;
+  }
+  // "ota" on the serial console does the same
+  static char line[8];
+  static uint8_t len = 0;
+  while (Serial.available()) {
+    const char ch = char(Serial.read());
+    if (ch == '\n' || ch == '\r') {
+      line[len] = 0;
+      if (len && std::strcmp(line, "ota") == 0) radio::start_ota();
+      len = 0;
+    } else if (len < sizeof(line) - 1) {
+      line[len++] = ch;
+    }
   }
 }
 

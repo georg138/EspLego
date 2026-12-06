@@ -90,7 +90,7 @@ void begin() {
   peer.channel = 0;  // the current one
   peer.encrypt = false;
   esp_now_add_peer(&peer);
-  WiFi.scanNetworks(true, false, true, 120);
+  WiFi.scanNetworks(true, true, false, 300, 0, WIFI_SSID);  // directed probe: finds a hidden SSID too
   g_scanning = true;
 }
 
@@ -114,12 +114,12 @@ void loop(uint32_t now) {
     g_channel = 0;
     set_channel(keep);
     if (!found) {
-      Serial.println("radio: AP not found, retrying in 30 s");
+      Serial.printf("radio: AP not found among %d networks, retrying in 30 s\n", n);
       g_next_scan = now + 30000;
     }
   } else if (g_next_scan && int32_t(now - g_next_scan) >= 0 && !g_ota) {
     g_next_scan = 0;
-    WiFi.scanNetworks(true, false, true, 120);
+    WiFi.scanNetworks(true, true, false, 300, 0, WIFI_SSID);  // directed probe: finds a hidden SSID too
     g_scanning = true;
   }
   if (g_ota) {
