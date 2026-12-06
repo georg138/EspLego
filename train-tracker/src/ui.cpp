@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "app.h"
+#include "drive.h"
 #include "imu_task.h"
 #include "net.h"
 #include "power.h"
@@ -408,6 +409,40 @@ void draw_lap() {
 // ---- Map ----
 
 constexpr R FREEZE_BTN{W - 70, 44, 66, 22};
+// driving through the knob controller (src/drive): a strip above the footer
+constexpr int DRV_Y = NAV_Y - 46;
+constexpr R DRV_HUB{4, DRV_Y, 36, 22}, DRV_MINUS{44, DRV_Y, 34, 22}, DRV_STOP{82, DRV_Y, 48, 22},
+    DRV_PLUS{134, DRV_Y, 34, 22}, DRV_AUTO{172, DRV_Y, 50, 22};
+
+void draw_drive() {
+  char b[40];
+  normal();
+  snprintf(b, sizeof b, "H%d", g_settings.drive_hub);
+  button(DRV_HUB, b, MID);
+  const bool live = drive::linked() && drive::hub().connected;
+  button(DRV_MINUS, "-", MID, live);
+  button(DRV_STOP, "STOP", RED, live);
+  button(DRV_PLUS, "+", MID, live);
+  button(DRV_AUTO, "AUTO", drive::is_auto() ? BLUE : MID, live);
+  const auto& h = drive::hub();
+  const int x = DRV_AUTO.x + DRV_AUTO.w + 6, y = DRV_Y + 3;
+  if (drive::knob_took_over()) {
+    put(x, y, "KNOB", ORANGE);
+  } else if (!drive::linked()) {
+    put(x, y, "no controller", GREY);
+  } else if (!h.connected) {
+    snprintf(b, sizeof b, "hub %d off", g_settings.drive_hub);
+    put(x, y, b, GREY);
+  } else {
+    if (drive::is_auto()) snprintf(b, sizeof b, "%d>%d%%", drive::target(), h.effective);
+    else snprintf(b, sizeof b, "knob %d%%", h.effective);
+    put(x, y, b, drive::is_auto() ? CYAN : WHITE);
+  }
+  if (drive::linked() && h.connected && h.battery_mv) {
+    snprintf(b, sizeof b, "%.1fV", h.battery_mv / 1000.0f);
+    put(W - 4, y, b, GREY, 2);
+  }
+}
 
 void draw_map() {
   const TrackMap& M = g_pipe.map;
@@ -417,6 +452,7 @@ void draw_map() {
     header("MAP");
     put(W / 2, 80, "no lap yet", GREY, 1);
     put(W / 2, 100, "drive the same lap twice", GREY, 1);
+    if (drive::enabled()) draw_drive();
     return;
   }
   // The train: on the route the recent curves place it on (works right after
@@ -471,7 +507,7 @@ void draw_map() {
       }
 
   // fit into the area between header and footer, same scale both ways
-  constexpr int X0 = 8, Y0 = 44, X1 = W - 8, Y1 = NAV_Y - 22;
+  const int X0 = 8, Y0 = 44, X1 = W - 8, Y1 = drive::enabled() ? DRV_Y - 4 : NAV_Y - 22;
   const float w = std::max(1.0f, bx1 - bx0);
   const float h = std::max(1.0f, by1 - by0);
   const float k = std::min((X1 - X0) / w, (Y1 - Y0) / h);
@@ -607,6 +643,7 @@ void draw_map() {
              alone.width_cm() / 100, alone.height_cm() / 100, alone.length_cm() / 100,
              alone.straight_pieces(), alone.closure_cm());
   put(6, NAV_Y - 18, b, GREY);
+  if (drive::enabled()) draw_drive();
 }
 
 // ---- Rec / Replay ----
@@ -835,6 +872,20 @@ void tag_link() {
   servo::set_angle(g_at_a ? g_settings.servo_a_deg : g_settings.servo_b_deg);
 }
 
+void drive_touch(int x, int y) {
+  if (DRV_HUB.in(x, y)) {
+    drive::set_auto(false);  // the other train is the knob's again
+    g_settings.drive_hub = g_settings.drive_hub % trainlink::kMaxHubs + 1;
+    app_settings_changed();
+    return;
+  }
+  if (!drive::linked() || !drive::hub().connected) return;
+  if (DRV_STOP.in(x, y)) drive::stop();
+  else if (DRV_MINUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) - 5);
+  else if (DRV_PLUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) + 5);
+  else if (DRV_AUTO.in(x, y)) drive::set_auto(!drive::is_auto());
+}
+
 void touch(int x, int y) {
   if (y >= NAV_Y) {
     const int i = x / (W / kScreens);
@@ -894,6 +945,7 @@ void touch(int x, int y) {
       break;
     case S_MAP:
       if (FREEZE_BTN.in(x, y) && g_pipe.layout.placed_count() > 0) g_pipe.set_frozen(!g_pipe.frozen());
+      else if (drive::enabled()) drive_touch(x, y);
       break;
     default:
       break;

@@ -16,6 +16,8 @@ void Settings::load() {
   servo_max_us = p.getInt("svmax", servo_max_us);
   servo_a_deg = p.getInt("sva", servo_a_deg);
   servo_b_deg = p.getInt("svb", servo_b_deg);
+  drive_hub = p.getInt("dhub", drive_hub);
+  cruise = p.getInt("cruise", cruise);
   p.end();
 }
 
@@ -33,6 +35,8 @@ void Settings::save() const {
   p.putInt("svmax", servo_max_us);
   p.putInt("sva", servo_a_deg);
   p.putInt("svb", servo_b_deg);
+  p.putInt("dhub", drive_hub);
+  p.putInt("cruise", cruise);
   p.end();
 }
 

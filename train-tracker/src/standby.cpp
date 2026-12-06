@@ -5,6 +5,7 @@
 #include <esp_sleep.h>
 
 #include "app.h"
+#include "drive.h"
 #include "net.h"
 #include "power.h"
 #include "rfid.h"
@@ -71,7 +72,8 @@ bool active() {
   const bool tag = r != last_reads;
   last_reads = r;
   return tag || servo::powered() || !g_pipe.yaw.stationary() || M5.Touch.getCount() > 0 || sdlog::recording() ||
-         g_replay.loaded || net::ota_active() || web::busy() || power::usb();
+         g_replay.loaded || net::ota_active() || web::busy() || power::usb() ||
+         (drive::linked() && drive::is_auto());
 }
 
 }  // namespace

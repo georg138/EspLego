@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 
 #include "app.h"
+#include "drive.h"
 #include "imu_task.h"
 #include "net.h"
 #include "power.h"
@@ -111,6 +112,7 @@ void setup() {
   load_layout();
   if (!imu::begin()) ui::show_error("IMU not found");
   net::begin();
+  drive::begin();
   // 5 V on the Grove ports (RFID2, servo) on battery; AW9523/AXP2101 are on
   // the internal I2C bus the IMU task is already using.
   imu::i2c_lock();
@@ -139,6 +141,7 @@ void loop() {
   replay_step();
   save_layout();
   net::loop();
+  drive::loop();
   ui::update();
   delay(1);
 }

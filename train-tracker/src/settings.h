@@ -18,6 +18,10 @@ struct Settings {
   int servo_max_us = 2500;
   int servo_a_deg = 60;
   int servo_b_deg = 120;
+  // Driving through the knob controller (src/drive, MAP): this train's hub
+  // (1..5) and the AUTO cruise speed.
+  int drive_hub = 2;
+  int cruise = 30;
 
   void load();
   void save() const;

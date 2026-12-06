@@ -96,6 +96,24 @@ The header shows the battery (AXP2101 gauge: %, `+` while charging; the REC
 screen adds the voltage). At 15 % and below it turns red and the whole screen
 gets a blinking red frame.
 
+### Driving the train (MAP, knob controller over ESP-NOW)
+
+With `include/secrets.h` (Wi-Fi), MAP gets a strip above its footer that drives
+this train through the knob controller (`../controller`, the ESPHome-free
+firmware), over ESP-NOW on the Wi-Fi channel:
+
+- **H2**: which hub this train is (tap cycles 1..5; saved).
+- **AUTO**: the tracker drives, starting from the current speed; **-** / **+**
+  change the target by 5, **STOP** sets 0 (all switch to AUTO).
+- Text: `target>effective %` in AUTO, `knob N%` otherwise, the hub battery,
+  `no controller` / `hub N off`.
+- A knob turn or press on the controller takes the train back: AUTO drops,
+  `KNOB` shows for a few seconds.
+- If the tracker stops sending (switched off, out of range) for 1.5 s while in
+  AUTO, the controller brakes the train. It does not sleep while in AUTO.
+
+The controller is found from its status broadcast; nothing to pair.
+
 ## What is where
 
 - `lib/tracking/` pure C++17, no Arduino: `yaw_filter` (bias calibration while
