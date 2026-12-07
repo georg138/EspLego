@@ -17,7 +17,7 @@ pio run -e esp32dev -t upload      # first time: over USB (the ESPHome OTA can't
 `include/secrets.h` (gitignored, see `secrets.h.example`): Wi-Fi, OTA password,
 hub MACs, optionally the coordinator's MAC.
 
-**OTA:** hold the **Knob 3 + Knob 4 buttons together for 3 s** (or Couple +
+**OTA:** hold the **Knob 4 button for 3 s** (or Couple +
 Stop All together, if wired, or type `ota` on the serial console). The status LED flickers red/blue, the board joins Wi-Fi, then
 `pio run -e esp32dev-ota -t upload --upload-port <ip or esplego-controller.local>`.
 Normally the board stays off the Wi-Fi network: it only sits on the AP's
@@ -36,7 +36,7 @@ miss ESP-NOW frames). It finds the channel with an active scan probing for
 - Hold a knob's button and turn: knob 1 = headlight brightness, knob 2 = min
   power, knob 3 = max power of the held knob's train (5 % steps, felt while
   adjusting, saved to flash, kept until the configured value changes).
-- Long press 3 s: knob 1 = couple/uncouple, knob 2 = stop all. Couple and Stop
+- Long press 3 s: knob 1 = couple/uncouple, knob 2 = stop all, knob 4 = OTA mode. Couple and Stop
   All buttons (GPIO18/19).
 - Hub 1 (Duplo Train Base): stall reset from its speedometer.
 - LEDs: hub LEDs on = connected, 1 Hz blink = coupled, three dips = hub battery

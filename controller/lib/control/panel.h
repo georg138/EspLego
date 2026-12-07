@@ -55,7 +55,7 @@ class Panel {
   // min/max of a motor port changed by hand: save them (hub, port 0/1).
   std::function<void(int hub, int port)> save_limits;
   std::function<void(const char*)> log;
-  // Knob 3 + Knob 4 buttons held together for kLongMs: OTA mode.
+  // Knob 4 button held for kLongMs: OTA mode.
   std::function<void()> ota;
 
   // ---- inputs ----
@@ -116,7 +116,6 @@ class Panel {
   Button kb_[kKnobs], couple_, stop_;
   bool rotated_held_[kKnobs] = {};
   int held_knob_ = 0;  // 1..4, 0 none
-  bool ota_fired_ = false;
   bool coupled_ = false;
   int ref_speed_ = 0;
   // inactivity

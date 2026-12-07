@@ -67,8 +67,7 @@ instead of a speed: Knob 1 = headlight brightness (10 % per detent, a click puts
 back to automatic), Knob 2 = min power, Knob 3 = max power (5 % per detent; both
 back to the configured values whenever the hub connects), Knob 4 = nothing.
 Holding a knob's button for 3 s: Knob 1 toggles coupled mode (same as the Couple
-button), Knob 2 stops all hubs (same as Stop All); Knobs 3/4 alone do nothing; Knob 3 + Knob 4 held together for 3 s put the
-(non-ESPHome) controller into OTA mode.
+button), Knob 2 stops all hubs (same as Stop All); Knob 3 does nothing; Knob 4 puts the (non-ESPHome) controller into OTA mode.
 
 ## Wake from deep sleep: turning or pressing any knob (EXT1 ANY_HIGH)
 
