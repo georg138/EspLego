@@ -231,6 +231,14 @@ Host test: learned at 9 V, at 5.5 V (scaling saturated) the level model is
 exact, the setting model 10-16 % fast. Needs the controller and the CoreS3
 flashed (the CoreS3 first: it reads both layouts).
 
+**2026-12-07, simulated switch stops** (`test_auto_stops_at_switch_simulated`):
+the figure 8 learned, then AUTO with TRAIL stops, true speed 1.1 x % - 6
+with 0.6 s lag. With the setting: 12 stops, map position still while
+standing (0.04 cm), along-track error 2.3 cm slowing and stopping, 3.3 cm
+accelerating (2.9 cruising the same stretch), stood 6-11 cm before the
+switch (aim 10). By the last curve's speed alone the map runs on 130 cm
+while standing (until the stillness is detected), and the locator gets lost.
+
 ### 1c.1 `SpeedModel` (`lib/tracking/speed_model.{h,cpp}`, pure, host-tested)
 - **`learn(pct, v_cms)`:** one curve at a steady setting, its measured speed.
   - Weighted least squares v = k·pct + c, with forgetting (0.9 per sample)

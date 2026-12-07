@@ -99,7 +99,9 @@ struct CarSim {
       while (d > 3.14159265358979) d -= 2 * 3.14159265358979;
       while (d < -3.14159265358979) d += 2 * 3.14159265358979;
       prev = hd;
-      p.feed(sim.make(float(d / TrackPath::kDeg / dt), true));
+      // standing (speed changed from `each`): no vibration, as parked
+      sim.speed_mps = float(speed_cms / 100.0);
+      p.feed(sim.make(float(d / TrackPath::kDeg / dt), speed_cms > 0.05));
       s_now = s;
       if (each) each(p);
       sim.t_us += int64_t(1e6 * dt);

@@ -16,6 +16,7 @@
 #include "sim.h"
 #include "spsc_ring.h"
 #include "station_stop.h"
+#include "stop_program.h"
 #include "trainlink.h"
 #include "yaw_filter.h"
 
@@ -1619,6 +1620,167 @@ void test_lower_loop_placed_by_trail_run_027() {
 }
 
 
+// A loop with switches (the simulated figure 8, both loops in turn) in
+// AUTO with TRAIL stops: learn the layout and the speed model (the cruise
+// alternates 30/50 % so it gets slope and offset), then let the stop program
+// drive: ramp down to the crawl before each trailing switch, stop, wait,
+// accelerate on. The train's true speed is 1.1 x % - 6 cm/s, following the
+// setting with 0.6 s lag. Measured against the car's true position:
+//  - drift: how far the map position moves while the train stands;
+//  - ramp: from where the slow-down starts until the train stands, the
+//    distance the map position moved along the track against the distance
+//    really driven (the worst difference);
+//  - accel: the same from the standstill until the train is back at cruise;
+//  - gaps: how far before the switch the train really stood.
+struct SwitchStops {
+  int stops = 0, ramps = 0, accels = 0, unsure = 0;
+  double drift = 0, ramp = 0, accel = 0;
+  std::vector<double> gaps;
+};
+static SwitchStops run_switch_stops(bool use_drive, bool stop = true) {
+  const TrackPath U = fig8_upper(), D = fig8_lower();
+  // lengths as CarSim lays the path out (each segment in whole 0.1 cm steps)
+  auto len = [](const TrackPath& t) {
+    double L = 0;
+    for (const auto& g : t.segs)
+      for (double d = 0; d < g.len_cm; d += 0.1) L += 0.1;
+    return L;
+  };
+  TrackPath sw_u, sw_d;
+  sw_u.switch_trailing(1);
+  sw_d.switch_straight();
+  TrackPath t;
+  std::vector<double> trail_at;  // where each trailing switch starts (true s)
+  double s_end = 0;
+  const int kLearn = 4, kLaps = 6;
+  for (int i = 0; i < kLearn + kLaps; i++) {
+    t.then(U);
+    s_end += len(U);
+    trail_at.push_back(s_end - len(sw_u));
+    t.then(D);
+    s_end += len(D);
+    trail_at.push_back(s_end - len(sw_d));
+  }
+  t.straight(3);
+  const double learn_end = kLearn * (len(U) + len(D));
+
+  Pipeline p;
+  sim_pipeline(p);
+  GraphLocator::Params gp;
+  gp.straight_factor = 1.0f;
+  p.gloc.set_params(gp);
+  NewTrack::Params np;
+  np.straight_factor = 1.0f;
+  p.fresh.set_params(np);
+  StopRules rules;
+  rules.trail = stop;
+  rules.wait_switch_s = 3;
+  StopProgram prog;
+  prog.stop().set_wait(rules.wait_switch_s);
+
+  auto truth_v = [](double pct) { return pct < 6 ? 0.0 : 1.1 * pct - 6; };
+  CarSim c;
+  int pct = 30;
+  c.speed_cms = truth_v(pct);
+  const double dt = 1.0 / c.sim.rate_hz;
+  SwitchStops out;
+  bool active = false;
+  // a reference point on the map and where the car truly was then
+  enum { NONE, RAMP, ACCEL } meas = NONE;
+  float rx = 0, ry = 0;
+  double rs = 0;
+  bool standing = false;
+  float sx = 0, sy = 0;
+  auto prev_state = StationStop::CRUISE;
+  c.ride(p, t, 3.0f, [&](const Pipeline& q) {
+    Pipeline& w = const_cast<Pipeline&>(q);
+    if (!active) {
+      // learning: alternate the cruise per loop
+      pct = (int(c.s_now / len(U)) % 2) ? 50 : 30;
+      active = c.s_now > learn_end && q.gloc.sure() && (q.speed.ready() || !use_drive) &&
+               q.layout.graph().switches().size() == 2;
+    } else {
+      pct = prog.update(float(dt), q, rules, q.yaw.stationary(), 40);
+      const auto st = prog.stop().state();
+      float x, y, h;
+      const bool have = q.gloc.best(&x, &y, &h);
+      if (st == StationStop::APPROACH && prev_state == StationStop::CRUISE && have)
+        meas = RAMP, rx = x, ry = y, rs = c.s_now;
+      prev_state = st;
+      // standing: the map position must not move
+      if (c.speed_cms < 0.05 && have) {
+        if (!standing) {
+          standing = true, sx = x, sy = y;
+          if (meas == RAMP) ++out.ramps;
+          meas = NONE;
+          for (double a : trail_at)  // the true gap to the switch ahead
+            if (a > c.s_now - 5) {
+              out.gaps.push_back(a - c.s_now);
+              break;
+            }
+          ++out.stops;
+        }
+        out.drift = std::max(out.drift, double(std::hypot(x - sx, y - sy)));
+      } else if (standing && c.speed_cms > 0.05) {
+        standing = false;
+        meas = ACCEL, rx = sx, ry = sy, rs = c.s_now;
+      }
+      // without stops: the same stretch, from where it would have stood
+      if (!stop && have && meas == NONE)
+        for (double a : trail_at)
+          if (c.s_now >= a - 8 && c.s_now < a - 8 + 0.5) meas = ACCEL, rx = x, ry = y, rs = c.s_now;
+      // the locator unsure (its best guess may jump): that measurement ends
+      if (meas != NONE && !q.gloc.sure()) meas = NONE, ++out.unsure;
+      // how far the map position moved along the track from the reference
+      // (behind; or a hair ahead of it, right at the start)
+      float back = 1e9f, ahead = 1e9f;
+      if (meas != NONE && have) {
+        const bool hb = q.gloc.distance_to(rx, ry, -1, 1000, &back, 2.0f);
+        const bool ha = q.gloc.distance_to(rx, ry, +1, 1000, &ahead, 2.0f);
+        if (hb || ha) {
+          const double moved = (hb && (!ha || std::fabs(back) <= std::fabs(ahead))) ? std::fabs(back)
+                                                                                    : -std::fabs(ahead);
+          const double e = std::fabs(moved - (c.s_now - rs));
+          double& worst = meas == RAMP ? out.ramp : out.accel;
+          worst = std::max(worst, e);
+        }
+      }
+      if (meas == ACCEL && c.s_now - rs > 60) meas = NONE, ++out.accels;  // the next 60 cm
+    }
+    w.set_drive(use_drive, pct);
+    c.speed_cms += (truth_v(pct) - c.speed_cms) * std::min(1.0, dt / 0.6);
+  });
+  TEST_ASSERT_TRUE(active);
+  return out;
+}
+
+void test_auto_stops_at_switch_simulated() {
+  const SwitchStops a = run_switch_stops(true), b = run_switch_stops(false),
+                    n = run_switch_stops(true, false);
+  printf("switch stops: no stops, the 60 cm after each stop point: along-track error %.1f cm (%d, "
+         "%d unsure)\n", n.accel, n.accels, n.unsure);
+  for (const SwitchStops* r : {&a, &b}) {
+    printf("switch stops %s: %d stops, map drift standing %.2f cm, along-track error slowing "
+           "%.1f cm (%d), accelerating %.1f cm (%d), %d unsure; stood before the switch:",
+           r == &a ? "by setting" : "by curves ", r->stops, r->drift, r->ramp, r->ramps,
+           r->accel, r->accels, r->unsure);
+    for (double g : r->gaps) printf(" %.1f", g);
+    printf("\n");
+  }
+  TEST_ASSERT_GREATER_OR_EQUAL(10, a.stops);  // one per loop
+  TEST_ASSERT_GREATER_OR_EQUAL(8, a.ramps);
+  TEST_ASSERT_GREATER_OR_EQUAL(8, a.accels);
+  TEST_ASSERT_EQUAL_INT(0, a.unsure);
+  TEST_ASSERT_TRUE(a.drift < 0.5);
+  TEST_ASSERT_TRUE(a.ramp < 3.0);
+  // accelerating: as good as cruising through the same stretch (the rest is
+  // the locator's usual correction at the switch's first bend)
+  TEST_ASSERT_TRUE(a.accel < n.accel + 1.5);
+  // by the last curve's speed alone the train runs on along the map while it stands
+  TEST_ASSERT_TRUE(b.drift > 20);
+  for (double g : a.gaps) TEST_ASSERT_TRUE(g > 3 && g < 15);  // aim: 10 cm (gap_cm)
+}
+
 // The controller's power map, battery-scaled as on the hub (HubLink::scaled_power):
 // min/max are % of the full voltage, raised as the battery drains, up to 100.
 static trainlink::HubState hub_at(float mv) {
@@ -1822,6 +1984,7 @@ int main() {
   RUN_TEST(test_lower_loop_placed_by_trail_run_027);
   RUN_TEST(test_speed_model_fit);
   RUN_TEST(test_speed_follows_battery);
+  RUN_TEST(test_auto_stops_at_switch_simulated);
   RUN_TEST(test_drive_speed_locates_stop);
   return UNITY_END();
 }
