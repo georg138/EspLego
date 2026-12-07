@@ -341,6 +341,20 @@ void Panel::tick(uint32_t now) {
       }
     }
   }
+  // Knob 3 + Knob 4 held together (neither turned): OTA mode
+  {
+    const Button &b3 = kb_[2], &b4 = kb_[3];
+    if (b3.down && b4.down) {
+      const uint32_t since = std::max(b3.down_t, b4.down_t);
+      if (!ota_fired_ && now - since >= kLongMs && !rotated_held_[2] && !rotated_held_[3]) {
+        ota_fired_ = true;
+        if (log) log("knobs 3+4 held: OTA mode");
+        if (ota) ota();
+      }
+    } else {
+      ota_fired_ = false;
+    }
+  }
   // the coordinator went silent while driving or capping: brake
   for (int h = 1; h <= kHubs; h++) {
     Hub& x = hub(h);

@@ -196,6 +196,27 @@ void test_long_presses_couple_and_stop_all() {
   TEST_ASSERT_EQUAL(Port::kBrake, r.last(3));
 }
 
+void test_knobs_3_and_4_held_start_ota() {
+  Rig r;
+  r.connect(3);
+  r.turn(3, 6);  // 20
+  int ota = 0;
+  r.p.ota = [&] { ota++; };
+  r.p.knob_button(3, true, r.t);
+  r.run(1000);
+  r.p.knob_button(4, true, r.t);
+  r.run(2500);  // 3.5 s on knob 3, 2.5 s together
+  TEST_ASSERT_EQUAL(0, ota);
+  r.run(600);
+  TEST_ASSERT_EQUAL(1, ota);
+  r.run(3000);
+  TEST_ASSERT_EQUAL(1, ota);  // once per hold
+  r.p.knob_button(3, false, r.t);
+  r.p.knob_button(4, false, r.t);
+  r.run(100);
+  TEST_ASSERT_EQUAL(20, r.p.hub(3).a.state());  // no click: the train runs on
+}
+
 void test_held_knob_adjusts_min_max_with_preview() {
   Rig r;
   int saved = 0;
@@ -453,6 +474,7 @@ int main() {
   RUN_TEST(test_knob_drives_its_hub_and_click_brakes);
   RUN_TEST(test_hub5_replaces_hub1_on_knob1);
   RUN_TEST(test_long_presses_couple_and_stop_all);
+  RUN_TEST(test_knobs_3_and_4_held_start_ota);
   RUN_TEST(test_held_knob_adjusts_min_max_with_preview);
   RUN_TEST(test_coordinator_auto_takeover_and_timeout);
   RUN_TEST(test_manual_from_coordinator_keeps_speed);

@@ -142,6 +142,7 @@ void setup() {
   setup_hubs();
   g_panel.save_limits = save_limits;
   g_panel.log = [](const char* m) { Serial.println(m); };
+  g_panel.ota = [] { radio::start_ota(); };
   g_panel.set_battery_low_v(cfg::kBatteryLowV);
   radio::begin();
   const char* macs[5];
