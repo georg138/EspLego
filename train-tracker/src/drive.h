@@ -9,8 +9,11 @@
 // HubStatus broadcast. Speed for g_settings.drive_hub goes out at 5 Hz:
 //  - MANUAL: the knob drives; nothing is asked (a knob that took over is
 //    acknowledged this way).
-//  - AUTO: the tracker drives at target(); the controller brakes the train
-//    if these stop for 1.5 s.
+//  - AUTO: the tracker drives at target() (a request, like a knob); the
+//    controller brakes the train if these stop for 1.5 s. When the controller
+//    reports the hub's min/max (and battery), the tracker maps the request
+//    onto them and scales for the battery itself and sends the motor power
+//    (POWER mode); the controller applies it as is.
 // Needs include/secrets.h (Wi-Fi); otherwise enabled() is false.
 namespace drive {
 
@@ -37,12 +40,23 @@ const tracking::StopProgram& stops();
 bool knob_took_over();
 
 // The speed model (g_pipe.speed, saved per hub): learned from every curve
-// driven at a steady setting. CAL drives AUTO at 25, 40, 55, 70 % (stops
-// paused), each until 2 curves were learned at it, then cruises on.
+// driven at a steady setting (by the voltage at the motor: power x battery).
+// CAL drives AUTO at motor powers 10/40/70/100 % of the way from min to max
+// (raw, not battery-scaled; 25, 40, 55, 70 % requests with an old
+// controller), stops paused, each until 2 curves were learned at it, then
+// cruises on.
 void start_cal();
 void stop_cal();
 bool cal_active();
-int cal_pct();
+int cal_pct();  // CAL's motor power (POWER) or request now
+// POWER mode (the hub's min/max known): the motor power now.
+bool power_mode();
+int power();
+// The hub's motor min/max (% of the full battery): set from here (sent to the
+// controller, saved there), shown as asked until the controller confirms.
+void set_limits(int min_power, int max_power);
+int limit_min();
+int limit_max();
 int cal_step();
 int cal_steps();
 int cal_done_here();

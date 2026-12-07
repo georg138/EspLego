@@ -134,25 +134,36 @@ At switches the nearest branch counts, so put the station away from switches.
   (`sw2 split 84cm`, `station 120cm`), stops made, the last stop error and the
   learned coasting distance. The drive strip (H, -, STOP, +, AUTO) is the same
   as on MAP.
+- **min**/**max**: the hub's motor power range (% of the full battery), the
+  same the held knobs adjust. Sent to the controller and saved there.
+
+**AUTO drives the motor power:** the controller reports the hub's min/max,
+full-battery voltage and battery voltage, so the tracker maps its request
+(speed %, the stop ramp) onto min..max and raises it as the battery drains,
+exactly as the controller would for a knob, and sends the resulting motor
+power (POWER mode); the controller applies it as is. The crawl before a stop
+is the minimum power (request 1). With an older controller (no min/max) it
+sends the request (AUTO) and crawls at 15 %.
 
 **Speed model:** while the controller is linked, the tracker knows the
 speed setting the hub runs at (AUTO's target, else the knob's effective
-request). The controller also reports its power map (the motor power for
-request 1 and 100, already raised for the hub's battery) and the battery
-voltage, so the tracker turns the setting into the voltage at the motor
-(power x battery). Every curve driven at a steady setting (unchanged since a
+request). It knows the motor power for it (what it sends in AUTO, what the
+controller reports otherwise) and the battery voltage, so it turns the
+setting into the voltage at the motor (power x battery). Every curve driven at a steady setting (unchanged since a
 second before it) pairs that voltage with the speed the curve gives (steady
 turn rate x radius), and a fit v = k x voltage + c (recent curves weigh more)
 learns the train. So a battery drained past what the controller's scaling
 makes up for, or a changed min/max, is followed at once (with an older
-controller, without the map, the bare setting stands in). Once it has 3 curves the locator moves the train by the
+controller, without min/max, the bare setting stands in). Once it has 3 curves the locator moves the train by the
 setting at once (lagged 0.6 s, as the train speeds up and brakes), not by
 the last curve's speed. So slowing, stopping and restarting on a straight
 no longer put the train too far along the map (simulated: 1.8 cm off after a
 slow-down and a 3 s stop, 39.7 cm with the last curve's speed). The AUTO
 screen shows `speed 8.4cm/s/V -6 n7 5.1V in use` (cm/s per motor volt,
-offset, curves, the motor voltage now). **CAL** drives 25, 40, 55 and
-70 % (stops paused), each until 2 curves were learned at it, then cruises
+offset, curves, the motor voltage now). **CAL** drives raw motor powers at
+10, 40, 70 and 100 % of the way from min to max (not battery-scaled: the
+model has the battery voltage; `CAL 52% power 1/2`; 25/40/55/70 % requests
+with an older controller), stops paused, each until 2 curves were learned at it, then cruises
 on (STOP, AUTO or a knob ends it); **CLR** (twice) forgets the model. It is
 kept per hub in flash. Recordings carry the setting as
 `#drv,<t>,<known>,<pct>,<level>` lines (level: motor voltage as % of 9 V), which replays (on the device and in the host tests) feed back.

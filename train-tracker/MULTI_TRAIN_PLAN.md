@@ -239,6 +239,17 @@ accelerating (2.9 cruising the same stretch), stood 6-11 cm before the
 switch (aim 10). By the last curve's speed alone the map runs on 130 cm
 while standing (until the stillness is detected), and the locator gets lost.
 
+**2026-12-07, the CoreS3 maps and sends raw power** (user's choice): the
+controller reports the hub's raw min/max and full-battery voltage
+(`HubStatus2`, 12 bytes per hub); the CoreS3 maps its request onto them and
+scales for the battery itself (`trainlink::power_for_request`, as the
+controller does) and sends the motor power (`Speed` mode `POWER`, applied as
+is; a knob taking over continues from the request it stands for). CAL steps
+raw powers at 10/40/70/100 % of min..max; the model is by motor voltage
+(power x battery). The crawl before a stop is the minimum power (request 1).
+The AUTO screen sets min/max (`Limits` packet, saved by the controller like
+a held-knob adjustment).
+
 ### 1c.1 `SpeedModel` (`lib/tracking/speed_model.{h,cpp}`, pure, host-tested)
 - **`learn(pct, v_cms)`:** one curve at a steady setting, its measured speed.
   - Weighted least squares v = k·pct + c, with forgetting (0.9 per sample)

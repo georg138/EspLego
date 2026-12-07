@@ -377,6 +377,72 @@ void test_hublink_attach_feedback_retry_voltage() {
   TEST_ASSERT_EQUAL(70, h.scaled_power(70));
 }
 
+// POWER: the coordinator's power goes out as is (no map, no battery scaling);
+// a knob turn continues from the request it stands for; MANUAL goes back to
+// the knob's map.
+void test_power_mode_from_coordinator() {
+  Rig r;
+  r.connect(2);
+  int now_mv = 7000;  // drained: the map alone would raise the power
+  r.p.hub(2).a.scaled = [&](uint8_t pct) { return int32_t(std::min(100L, std::lround(pct * 9000.0f / now_mv))); };
+  trainlink::Speed s;
+  s.hub = 2;
+  s.mode = trainlink::POWER;
+  s.target = 37;
+  r.p.speed_cmd(s, r.t);
+  TEST_ASSERT_EQUAL(37, r.last(2));
+  TEST_ASSERT_EQUAL(100, r.last(2, 1));  // the headlight follows
+  r.p.hub(2).a.refresh();  // battery scaling does not touch it
+  TEST_ASSERT_EQUAL(37, r.last(2));
+  auto st = r.p.status(1);
+  TEST_ASSERT_EQUAL(trainlink::POWER, st.hubs[1].mode);
+  TEST_ASSERT_EQUAL(37, st.hubs[1].power);
+  TEST_ASSERT_EQUAL(10, st.hubs[1].min_power);
+  TEST_ASSERT_EQUAL(70, st.hubs[1].max_power);
+  // the request 37 % power stands for on the map 13..90 (battery-scaled)
+  const int req = r.p.hub(2).a.state();
+  TEST_ASSERT_INT_WITHIN(1, 32, req);
+  r.turn(2, 1);  // the knob takes over, one step on
+  TEST_ASSERT_FALSE(r.p.hub(2).autod);
+  const int now_req = r.p.hub(2).a.state();  // on, to the knob's next 5 % step
+  TEST_ASSERT_TRUE(now_req > req && now_req <= req + 5);
+  TEST_ASSERT_EQUAL(trainlink::power_for(now_req, 13, 90), r.last(2));
+  // POWER 0 stops (coasting, as a 0 request)
+  Rig q;
+  q.connect(3);
+  s.hub = 3;
+  s.target = 40;
+  q.p.speed_cmd(s, q.t);
+  s.target = 0;
+  q.p.speed_cmd(s, q.t);
+  TEST_ASSERT_EQUAL(0, q.last(3));
+  TEST_ASSERT_EQUAL(0, q.p.hub(3).a.state());
+  // silence brakes, as in AUTO
+  s.target = 40;
+  q.p.speed_cmd(s, q.t);
+  q.run(1600);
+  TEST_ASSERT_EQUAL(Port::kBrake, q.last(3));
+}
+
+void test_limits_from_coordinator() {
+  Rig r;
+  int saved = 0;
+  r.p.save_limits = [&](int h, int port) { saved = h * 10 + port; };
+  r.connect(4);
+  trainlink::Limits l;
+  l.hub = 4;
+  l.min_power = 20;
+  l.max_power = 80;
+  r.p.limits_cmd(l);
+  TEST_ASSERT_EQUAL(40, saved);
+  TEST_ASSERT_EQUAL(20, r.p.hub(4).a.min_power());
+  TEST_ASSERT_EQUAL(80, r.p.hub(4).a.max_power());
+  TEST_ASSERT_EQUAL(80, r.p.status(1).hubs[3].max_power);
+  saved = 0;
+  r.p.limits_cmd(l);  // unchanged: not saved again
+  TEST_ASSERT_EQUAL(0, saved);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_motor_maps_onto_min_max);
@@ -393,5 +459,7 @@ int main() {
   RUN_TEST(test_sleep_after_idle_but_not_in_auto);
   RUN_TEST(test_hub1_stall_stops_it);
   RUN_TEST(test_hublink_attach_feedback_retry_voltage);
+  RUN_TEST(test_power_mode_from_coordinator);
+  RUN_TEST(test_limits_from_coordinator);
   return UNITY_END();
 }

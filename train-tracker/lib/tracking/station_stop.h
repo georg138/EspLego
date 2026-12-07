@@ -25,6 +25,7 @@ class StationStop {
   void set_params(const Params& p) { p_ = p; coast_ = p.coast_cm; }
   void reset();
   void set_wait(float s) { p_.wait_s = s; }
+  void set_crawl(int pct) { p_.crawl_pct = pct; }
   // have_dist: the locator is sure and the station is on the track near it.
   int update(float dt, bool have_dist, float dist_cm, bool stationary, int cruise);
 

@@ -23,6 +23,12 @@ class Port {
 
   // A speed request -100..100.
   void control(int32_t request);
+  // Motor: run at this power % (-100..100) as is: no min/max map, no battery
+  // scaling (the coordinator did both). state() reads back the request that
+  // power stands for, so a knob taking over continues from there. Light:
+  // like a request.
+  void control_power(int32_t power);
+  bool raw() const { return raw_; }
   // Motor: brakes hard (not coasting like 0). Light: like a 0 request.
   void brake();
   // Hub disconnected or the device detached: back to idle, nothing sent.
@@ -63,6 +69,8 @@ class Port {
   int32_t state_ = 0;
   int8_t last_power_ = 0;
   bool previewing_ = false;
+  bool raw_ = false;  // control_power(): raw_power_ is what it runs at
+  int32_t raw_power_ = 0;
   int override_ = -1;
 };
 

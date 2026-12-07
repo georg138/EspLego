@@ -1781,19 +1781,22 @@ void test_auto_stops_at_switch_simulated() {
   for (double g : a.gaps) TEST_ASSERT_TRUE(g > 3 && g < 15);  // aim: 10 cm (gap_cm)
 }
 
-// The controller's power map, battery-scaled as on the hub (HubLink::scaled_power):
-// min/max are % of the full voltage, raised as the battery drains, up to 100.
+// A hub as the controller reports it: min/max 10/70 % of a full 9 V, the
+// battery at mv. The coordinator maps and scales like the controller would.
 static trainlink::HubState hub_at(float mv) {
   trainlink::HubState h;
   h.battery_mv = uint16_t(mv);
-  auto scaled = [&](int pct) { return std::min(100, int(std::lround(pct * 9000.0f / mv))); };
-  h.power_lo = uint8_t(scaled(10));
-  h.power_hi = uint8_t(scaled(70));
+  h.full_mv = 9000;
+  h.min_power = 10;
+  h.max_power = 70;
   return h;
+}
+static float level_at(int request, const trainlink::HubState& h) {
+  return trainlink::motor_level(trainlink::power_for_request(request, h), h.battery_mv);
 }
 
 // Learned by the motor level at a full battery, the model still holds when the
-// battery has sagged past what the controller's scaling can make up for; by the
+// battery has sagged past what the battery scaling can make up for; by the
 // bare setting it would not.
 void test_speed_follows_battery() {
   // the train: speed proportional to the motor voltage above a stall voltage
@@ -1802,23 +1805,22 @@ void test_speed_follows_battery() {
   const trainlink::HubState full = hub_at(9000);
   for (int i = 0; i < 12; i++) {
     const int pct = 25 + 15 * (i % 4);
-    const float lv = trainlink::motor_level(pct, full);
+    const float lv = level_at(pct, full);
     by_level.learn(lv, truth(lv));
     by_pct.learn(float(pct), truth(lv));
   }
   // 5.5 V: max power 70 % of 9 V would need 115 %; the top settings saturate
   const trainlink::HubState low = hub_at(5500);
-  TEST_ASSERT_EQUAL(100, low.power_hi);
+  TEST_ASSERT_EQUAL(100, trainlink::power_for_request(100, low));
   for (int pct : {25, 55, 70, 100}) {
-    const float lv = trainlink::motor_level(pct, low);
+    const float lv = level_at(pct, low);
     const float v = truth(lv);
     printf("battery 5.5 V, %d %%: true %.1f, by level %.1f, by setting %.1f cm/s\n", pct, v,
            by_level.predict(lv), by_pct.predict(float(pct)));
     TEST_ASSERT_FLOAT_WITHIN(1.0f, v, by_level.predict(lv));
   }
   // at 100 % the bare setting overshoots (the scaling ran out)
-  const float lv = trainlink::motor_level(100, low);
-  TEST_ASSERT_TRUE(by_pct.predict(100) > truth(lv) + 5);
+  TEST_ASSERT_TRUE(by_pct.predict(100) > truth(level_at(100, low)) + 5);
 }
 
 void test_speed_model_fit() {

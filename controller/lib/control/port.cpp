@@ -39,8 +39,27 @@ void Port::control(int32_t r) {
     return;
   }
   previewing_ = false;
+  raw_ = false;
   state_ = r;
   out(mapped(r));
+}
+
+void Port::control_power(int32_t p) {
+  p = std::max<int32_t>(-100, std::min<int32_t>(100, p));
+  if (light_) {
+    control(p);
+    return;
+  }
+  // the request it stands for: the inverse of the map
+  const int lo = power_lo(), hi = power_hi(), mag = std::abs(int(p));
+  int r = 0;
+  if (mag > 0)
+    r = hi > lo ? std::max(1, std::min(100, 1 + ((mag - lo) * 99 + (hi - lo) / 2) / (hi - lo))) : 1;
+  request_ = state_ = p < 0 ? -r : r;
+  previewing_ = false;
+  raw_ = true;
+  raw_power_ = p;
+  out(int8_t(p));
 }
 
 void Port::brake() {
@@ -50,6 +69,7 @@ void Port::brake() {
     return;
   }
   request_ = state_ = 0;  // so refresh() doesn't restart it
+  raw_ = false;
   out(kBrake);
 }
 
@@ -58,10 +78,11 @@ void Port::reset() {
   override_ = -1;
   request_ = state_ = 0;
   last_power_ = 0;
+  raw_ = false;
 }
 
 void Port::refresh() {
-  if (light_ || previewing_ || request_ == 0) return;
+  if (light_ || previewing_ || raw_ || request_ == 0) return;
   const int8_t p = mapped(request_);
   if (p != last_power_) out(p);
 }
@@ -76,7 +97,8 @@ void Port::preview_power(uint8_t pct) {
 void Port::end_preview() {
   if (!previewing_) return;
   previewing_ = false;
-  out(request_ == 0 ? kBrake : mapped(request_));
+  if (raw_) control_power(raw_power_);
+  else out(request_ == 0 ? kBrake : mapped(request_));
 }
 
 void Port::set_light_override(int v) {

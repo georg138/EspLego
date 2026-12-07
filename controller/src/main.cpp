@@ -160,6 +160,11 @@ void loop() {
   handle_inputs(now);
   trainlink::Speed sp;
   while (radio::poll(&sp)) g_panel.speed_cmd(sp, now);
+  trainlink::Limits lim;
+  while (radio::poll(&lim)) {
+    g_panel.limits_cmd(lim);
+    Serial.printf("hub %u: power %u..%u%% (coordinator)\n", lim.hub, lim.min_power, lim.max_power);
+  }
   io::loop(now);
   g_panel.set_battery_v(io::battery_v());
   radio::loop(now);
@@ -178,6 +183,7 @@ void loop() {
     for (int i = 0; i < st.n; i++) {
       const float mv = g_link[i].voltage_mv();
       st.hubs[i].battery_mv = std::isnan(mv) ? 0 : uint16_t(mv);
+      st.hubs[i].full_mv = cfg::kHubs[i].full_mv;
     }
     radio::send_status(st);
   }

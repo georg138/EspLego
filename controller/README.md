@@ -47,16 +47,20 @@ miss ESP-NOW frames). It finds the channel with an active scan probing for
 
 ## New: the coordinator (CoreS3) over ESP-NOW
 
-- `Speed` (to a hub): AUTO + target drives that hub; a cap limits it in either mode.
+- `Speed` (to a hub): AUTO + target (a request, like a knob) drives that hub; a
+  cap limits it in either mode. POWER + target: the motor power %, applied as
+  is (the CoreS3 mapped it onto min..max and scaled it for the battery itself);
+  a knob taking over continues from the request that power stands for.
+- `Limits` (to a hub): sets its motor min/max power, saved like a held-knob
+  adjustment.
 - A knob turn or press takes the hub back (it continues from the current speed);
   the controller keeps ignoring AUTO for that hub until the coordinator has sent
   MANUAL once (it sees `knob_took_over` in the status).
-- AUTO or a cap, and no packet for 1.5 s: the hub brakes.
-- No deep sleep while any hub is in AUTO.
+- AUTO/POWER or a cap, and no packet for 1.5 s: the hub brakes.
+- No deep sleep while any hub is in AUTO/POWER.
 - `HubStatus` broadcast every 500 ms: connected, mode, knob request, effective
-  speed, power, battery voltage, and the power map (power at request 1 and
-  100, battery scaling included) so the CoreS3 knows the motor voltage for
-  any setting.
+  speed, power, battery voltage, and the motor's min/max power and the
+  full-battery voltage, so the CoreS3 can map and scale like the controller.
 - The coordinator is `COORDINATOR_MAC`, or the first one that sends (remembered).
 
 ## Not (yet) ported

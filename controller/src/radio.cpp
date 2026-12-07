@@ -16,7 +16,8 @@ namespace radio {
 namespace {
 
 const uint8_t kBroadcast[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-QueueHandle_t g_q = nullptr;
+QueueHandle_t g_q = nullptr;   // Speed
+QueueHandle_t g_lq = nullptr;  // Limits
 uint8_t g_coord[6] = {};
 volatile bool g_have_coord = false;
 volatile bool g_learn = false;  // accept the first sender, remember it
@@ -39,7 +40,14 @@ bool parse_mac(const char* s, uint8_t* out) {
 
 void on_recv(const uint8_t* mac, const uint8_t* data, int len) {
   trainlink::Speed s;
-  if (len <= 0 || !trainlink::decode(data, size_t(len), &s)) return;
+  if (len <= 0) return;
+  trainlink::Limits l;
+  if (trainlink::decode(data, size_t(len), &l)) {
+    // only from the coordinator we already know
+    if (g_have_coord && memcmp(mac, g_coord, 6) == 0) xQueueSend(g_lq, &l, 0);
+    return;
+  }
+  if (!trainlink::decode(data, size_t(len), &s)) return;
   if (g_have_coord) {
     if (memcmp(mac, g_coord, 6) != 0) return;
   } else if (g_learn) {
@@ -69,6 +77,7 @@ void set_channel(uint8_t ch) {
 
 void begin() {
   g_q = xQueueCreate(16, sizeof(trainlink::Speed));
+  g_lq = xQueueCreate(4, sizeof(trainlink::Limits));
   g_prefs.begin("ctl", false);
   if (parse_mac(COORDINATOR_MAC, g_coord)) {
     g_have_coord = true;
@@ -141,6 +150,7 @@ void loop(uint32_t now) {
 }
 
 bool poll(trainlink::Speed* s) { return g_q && xQueueReceive(g_q, s, 0) == pdTRUE; }
+bool poll(trainlink::Limits* l) { return g_lq && xQueueReceive(g_lq, l, 0) == pdTRUE; }
 
 void send_status(const trainlink::HubStatus& s) {
   if (g_scanning) return;

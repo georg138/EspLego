@@ -44,6 +44,12 @@ void Panel::apply(int h, int v) {
   x.b.control(e);
 }
 
+void Panel::apply_power(int h, int p) {
+  Hub& x = hub(h);
+  x.a.control_power(p);
+  x.b.control(x.a.state());
+}
+
 void Panel::take_over(int h) {
   Hub& x = hub(h);
   if (!x.autod) return;
@@ -217,7 +223,7 @@ void Panel::speed_cmd(const trainlink::Speed& s, uint32_t now) {
   Hub& x = hub(h);
   x.last_rx = now;
   x.cap = std::min<int>(100, s.cap);
-  if (s.mode == trainlink::AUTO) {
+  if (s.mode == trainlink::AUTO || s.mode == trainlink::POWER) {
     if (x.took_over) {  // the knob has it until the coordinator says MANUAL
       apply(h, x.req);  // a new cap still applies
       return;
@@ -225,7 +231,12 @@ void Panel::speed_cmd(const trainlink::Speed& s, uint32_t now) {
     if (!x.autod && log) log("coordinator drives");
     x.autod = true;
     x.target = s.target;
-    if (capped(s.target, x.cap) != x.a.state()) apply(h, s.target);
+    x.power_mode = s.mode == trainlink::POWER;
+    if (x.power_mode) {
+      if (!x.a.raw() || x.a.last_power() != s.target) apply_power(h, s.target);
+    } else if (x.a.raw() || capped(s.target, x.cap) != x.a.state()) {
+      apply(h, s.target);
+    }
     return;
   }
   x.took_over = false;
@@ -234,7 +245,14 @@ void Panel::speed_cmd(const trainlink::Speed& s, uint32_t now) {
     x.req = x.a.state();
     if (!coupled_) sync_knobs_of(h, x.req);
   }
-  if (capped(x.req, x.cap) != x.a.state()) apply(h, x.req);
+  if (x.a.raw() || capped(x.req, x.cap) != x.a.state()) apply(h, x.req);
+}
+
+void Panel::limits_cmd(const trainlink::Limits& l) {
+  if (l.hub < 1 || l.hub > kHubs) return;
+  Port& a = hub(l.hub).a;
+  if (a.is_light()) return;
+  if (a.set_power_limits(l.min_power, l.max_power) && save_limits) save_limits(l.hub, 0);
 }
 
 trainlink::HubStatus Panel::status(uint16_t seq) const {
@@ -246,14 +264,16 @@ trainlink::HubStatus Panel::status(uint16_t seq) const {
     trainlink::HubState& o = s.hubs[h - 1];
     o.hub = uint8_t(h);
     o.connected = x.connected;
-    o.mode = x.autod ? trainlink::AUTO : trainlink::MANUAL;
+    o.mode = !x.autod ? trainlink::MANUAL : (x.power_mode ? trainlink::POWER : trainlink::AUTO);
     o.knob_took_over = x.took_over;
     o.knob = int8_t(x.req);
     o.effective = int8_t(x.a.state());
     const int p = x.a.last_power();
     o.power = int8_t(p == Port::kBrake ? 0 : p);
-    o.power_lo = uint8_t(std::min(100, x.a.power_lo()));
-    o.power_hi = uint8_t(std::min(100, x.a.power_hi()));
+    if (!x.a.is_light()) {
+      o.min_power = x.a.min_power();
+      o.max_power = x.a.max_power();
+    }
   }
   return s;
 }
@@ -374,7 +394,10 @@ void Panel::tick(uint32_t now) {
       if (c && !was_conn_[h - 1]) {
         const int k = h == 5 ? 1 : h;
         if (k <= kKnobs) knobs_[k - 1].sync(0);
-        if (hub(h).autod) apply(h, hub(h).target);
+        if (hub(h).autod) {
+          if (hub(h).power_mode) apply_power(h, hub(h).target);
+          else apply(h, hub(h).target);
+        }
       }
       was_conn_[h - 1] = c;
     }

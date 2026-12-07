@@ -36,7 +36,8 @@ class Panel {
     bool connected = false;
     int battery_pct = -1;
     // coordinator
-    bool autod = false;       // AUTO: the coordinator drives
+    bool autod = false;       // AUTO/POWER: the coordinator drives
+    bool power_mode = false;  // ... with motor power % (target), not a request
     bool took_over = false;   // was AUTO, a knob/stop made it manual (until the coordinator says MANUAL)
     int target = 0;
     int cap = 100;
@@ -63,6 +64,8 @@ class Panel {
   void couple_button(bool down, uint32_t now);
   void stop_button(bool down, uint32_t now);
   void speed_cmd(const trainlink::Speed& s, uint32_t now);
+  // The coordinator sets a motor's min/max (saved via save_limits).
+  void limits_cmd(const trainlink::Limits& l);
   void hub1_speed(int16_t v, uint32_t now);
   void set_battery_v(float v) { battery_v_ = v; }
   void keep_awake() { keep_awake_ = true; }  // this tick (OTA, ...)
@@ -94,6 +97,7 @@ class Panel {
   int active_hub(int k) const;  // 1..5
   int alt_hub(int k) const { return k == 1 ? 5 : k; }
   void apply(int h, int v);       // both ports, with the cap
+  void apply_power(int h, int p); // POWER: motor power as is, the light follows
   void drive(int h, int v);       // a manual request (takes AUTO over)
   void take_over(int h);
   void brake_hub(int h);

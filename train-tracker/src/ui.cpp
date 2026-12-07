@@ -688,13 +688,16 @@ void draw_map() {
 
 void drive_touch(int x, int y);  // the drive strip, shared with MAP
 
-constexpr R AU_STN{4, 28, 100, 26}, AU_SPLIT{110, 28, 100, 26}, AU_TRAIL{216, 28, 100, 26};
-constexpr R AU_CM{46, 58, 30, 24}, AU_CP{122, 58, 30, 24}, AU_GM{206, 58, 30, 24},
-    AU_GP{282, 58, 30, 24};
-constexpr R AU_WSM{46, 84, 30, 24}, AU_WSP{122, 84, 30, 24}, AU_WTM{206, 84, 30, 24},
-    AU_WTP{282, 84, 30, 24};
+constexpr R AU_STN{4, 24, 100, 22}, AU_SPLIT{110, 24, 100, 22}, AU_TRAIL{216, 24, 100, 22};
+constexpr R AU_CM{46, 50, 30, 22}, AU_CP{122, 50, 30, 22}, AU_GM{206, 50, 30, 22},
+    AU_GP{282, 50, 30, 22};
+constexpr R AU_WSM{46, 74, 30, 22}, AU_WSP{122, 74, 30, 22}, AU_WTM{206, 74, 30, 22},
+    AU_WTP{282, 74, 30, 22};
+// the hub's motor min/max power (kept by the knob controller)
+constexpr R AU_LM{46, 98, 30, 22}, AU_LP{122, 98, 30, 22}, AU_HM{206, 98, 30, 22},
+    AU_HP{282, 98, 30, 22};
 // the speed model: calibrate, forget (twice, like CLEAR)
-constexpr R AU_CAL{W - 112, 128, 54, 24}, AU_CLR{W - 54, 128, 50, 24};
+constexpr R AU_CAL{W - 112, 140, 54, 18}, AU_CLR{W - 54, 140, 50, 18};
 uint32_t g_clr_spd_ms = 0;
 
 void stepper(const R& minus, const R& plus, const char* label, const char* val) {
@@ -728,13 +731,24 @@ void draw_auto() {
   stepper(AU_WSM, AU_WSP, "wait sw", v);
   snprintf(v, sizeof v, "%ds", g_settings.wait_station_s);
   stepper(AU_WTM, AU_WTP, "wait st", v);
+  if (drive::power_mode()) {
+    snprintf(v, sizeof v, "%d%%", drive::limit_min());
+    stepper(AU_LM, AU_LP, "min", v);
+    snprintf(v, sizeof v, "%d%%", drive::limit_max());
+    stepper(AU_HM, AU_HP, "max", v);
+  } else {
+    small();
+    put(6, 106, drive::linked() ? "min/max: controller too old" : "min/max: hub not linked", GREY);
+    normal();
+  }
   // state and the next stop
   const auto& p = drive::stops();
   const auto& st = p.stop();
-  const int y = 112;
+  const int y = 123;
   if (drive::cal_active()) {
-    snprintf(b, sizeof b, "CAL %d%%  %d/%d curves  (%d of %d)", drive::cal_pct(), drive::cal_done_here(),
-             drive::cal_curves(), drive::cal_step() + 1, drive::cal_steps());
+    snprintf(b, sizeof b, "CAL %d%%%s  %d/%d curves  (%d of %d)", drive::cal_pct(),
+             drive::power_mode() ? " power" : "", drive::cal_done_here(), drive::cal_curves(),
+             drive::cal_step() + 1, drive::cal_steps());
     put(6, y, b, YELLOW);
   } else if (!drive::enabled()) {
     put(6, y, "no Wi-Fi (secrets.h): no driving", GREY);
@@ -764,12 +778,12 @@ void draw_auto() {
   else
     snprintf(b, sizeof b, "stops %d  err %+.1fcm  coast %.1fcm", st.stops(), st.last_error_cm(),
              st.coast_cm());
-  put(6, 132, b, GREY);
+  put(6, 141, b, GREY);
   // the speed model: cm/s per motor volt (per % with an old controller),
   // offset, curves learned, the motor voltage now; and whether it moves the
   // train on the map
   const SpeedModel& m = g_pipe.speed;
-  const bool volts = drive::linked() && drive::hub().power_hi > 0;
+  const bool volts = drive::power_mode();
   const float per_v = 100.0f / (trainlink::kNominalMv / 1000.0f);  // % of 9 V per volt
   if (m.ready() && volts)
     snprintf(b, sizeof b, "speed %.1fcm/s/V %+.0f n%d %.1fV %s", m.k() * per_v, m.c(),
@@ -779,7 +793,7 @@ void draw_auto() {
              g_pipe.speed_from_drive() ? "in use" : "");
   else
     snprintf(b, sizeof b, "speed: learning (%d curves)", m.samples());
-  put(6, 144, b, g_pipe.speed_from_drive() ? CYAN : GREY);
+  put(6, 151, b, g_pipe.speed_from_drive() ? CYAN : GREY);
   normal();
   button(AU_CAL, drive::cal_active() ? "END" : "CAL", drive::cal_active() ? YELLOW : MID,
          drive::cal_active() || (drive::linked() && drive::hub().connected), drive::cal_active() ? BLACK : WHITE);
@@ -825,6 +839,14 @@ void auto_touch(int x, int y) {
   else if (AU_WSP.in(x, y)) auto_step(g_settings.wait_switch_s, +1, 0, 120);
   else if (AU_WTM.in(x, y)) auto_step(g_settings.wait_station_s, -5, 0, 300);
   else if (AU_WTP.in(x, y)) auto_step(g_settings.wait_station_s, +5, 0, 300);
+  else if (drive::power_mode() && AU_LM.in(x, y))
+    drive::set_limits(drive::limit_min() - 5, drive::limit_max());
+  else if (drive::power_mode() && AU_LP.in(x, y))
+    drive::set_limits(std::min(drive::limit_min() + 5, drive::limit_max()), drive::limit_max());
+  else if (drive::power_mode() && AU_HM.in(x, y))
+    drive::set_limits(drive::limit_min(), std::max(drive::limit_max() - 5, drive::limit_min()));
+  else if (drive::power_mode() && AU_HP.in(x, y))
+    drive::set_limits(drive::limit_min(), drive::limit_max() + 5);
   else if (drive::enabled()) drive_touch(x, y);
 }
 

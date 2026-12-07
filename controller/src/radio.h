@@ -14,6 +14,8 @@ void begin();
 void loop(uint32_t now_ms);
 // A speed command from the coordinator.
 bool poll(trainlink::Speed* s);
+// Min/max for a hub's motor from the coordinator.
+bool poll(trainlink::Limits* l);
 void send_status(const trainlink::HubStatus& s);
 uint8_t channel();  // 0 = not found yet
 void start_ota();
