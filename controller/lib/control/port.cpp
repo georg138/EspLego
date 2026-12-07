@@ -1,5 +1,7 @@
 #include "port.h"
 
+#include "trainlink.h"
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -23,13 +25,11 @@ void Port::apply_light() {
 }
 
 int8_t Port::mapped(int32_t r) const {
-  const int32_t lo = scaled(min_);
-  const int32_t hi = std::max(lo, scaled(max_));
-  const int32_t mag = std::min<int32_t>(100, std::abs(r));
-  int32_t p = 0;
-  if (mag != 0) p = lo + ((mag - 1) * (hi - lo) + 49) / 99;
-  return int8_t(r < 0 ? -p : p);
+  return int8_t(trainlink::power_for(int(r), power_lo(), power_hi()));
 }
+
+int Port::power_lo() const { return light_ ? 0 : int(scaled(min_)); }
+int Port::power_hi() const { return light_ ? 0 : std::max(power_lo(), int(scaled(max_))); }
 
 void Port::control(int32_t r) {
   r = std::max<int32_t>(-100, std::min<int32_t>(100, r));

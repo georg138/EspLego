@@ -54,7 +54,9 @@ miss ESP-NOW frames). It finds the channel with an active scan probing for
 - AUTO or a cap, and no packet for 1.5 s: the hub brakes.
 - No deep sleep while any hub is in AUTO.
 - `HubStatus` broadcast every 500 ms: connected, mode, knob request, effective
-  speed, power, battery voltage.
+  speed, power, battery voltage, and the power map (power at request 1 and
+  100, battery scaling included) so the CoreS3 knows the motor voltage for
+  any setting.
 - The coordinator is `COORDINATOR_MAC`, or the first one that sends (remembered).
 
 ## Not (yet) ported

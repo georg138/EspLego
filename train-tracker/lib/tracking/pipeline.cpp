@@ -342,11 +342,15 @@ void Pipeline::place_by_trails() {
   }
 }
 
-void Pipeline::set_drive(bool known, int pct) {
+void Pipeline::set_drive(bool known, int pct, float level) {
+  // only a new setting restarts the steady time: the level also moves with
+  // the battery voltage
   if (known != drv_known_ || (known && pct != drv_pct_)) drv_change_us_ = last_t_us_;
-  if (known && !drv_known_) speed.step(1e3f, float(pct));  // no lag from an unknown start
+  const float x = !known ? 0.0f : (pct == 0 ? 0.0f : (level >= 0 ? level : std::fabs(float(pct))));
+  if (known && !drv_known_) speed.step(1e3f, x);  // no lag from an unknown start
   drv_known_ = known;
   drv_pct_ = known ? pct : 0;
+  drv_x_ = x;
 }
 
 float Pipeline::speed_now() const {
@@ -422,7 +426,7 @@ void Pipeline::feed(const Sample& s) {
   radius.update(s, yaw.up(), yaw.stationary(),
                 st == SegType::STRAIGHT ? 0 : (st == SegType::CURVE_L ? 1 : -1),
                 yaw.yaw_rate_raw_dps());
-  if (drv_known_) speed.step(dt, float(drv_pct_));
+  if (drv_known_) speed.step(dt, drv_x_);
   const float v_now = speed_now();
   gloc.update(dt, yaw.heading_deg(), v_now, !yaw.stationary());
   {
@@ -472,7 +476,7 @@ void Pipeline::feed(const Sample& s) {
         // the setting it ran at, if steady over the curve and the second
         // before it (the train has caught up with it)
         if (drv_known_ && drv_pct_ != 0 && drv_change_us_ < out.t_start_us - 1000000) {
-          speed.learn(float(drv_pct_), v);
+          speed.learn(drv_x_, v);
           ++speed_learned_;
         }
       }

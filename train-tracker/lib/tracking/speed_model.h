@@ -3,8 +3,9 @@
 
 namespace tracking {
 
-// The train's speed (cm/s, in curves) from the speed setting the hub runs at
-// (%, as sent to the knob controller): v = k * |pct| + c, learned from curves
+// The train's speed (cm/s, in curves) from the drive level the hub runs at:
+// the voltage at the motor as % of 9 V (Pipeline::set_drive; the bare
+// setting % when the controller doesn't say): v = k * x + c, learned from curves
 // driven at a steady setting (their speed: steady turn rate x radius). A
 // weighted least-squares fit with forgetting follows a draining battery; with
 // all settings seen close together only the proportional part (c = 0).

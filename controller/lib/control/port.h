@@ -47,6 +47,10 @@ class Port {
   // What the UI/knobs read back: a motor's request, a light's brightness.
   int32_t state() const { return state_; }
   int8_t last_power() const { return last_power_; }
+  // Motor: the power map now (battery scaling included), request 1 -> lo,
+  // 100 -> hi (trainlink::power_for). Light: 0/0.
+  int power_lo() const;
+  int power_hi() const;
 
  private:
   int8_t mapped(int32_t request) const;

@@ -6,6 +6,7 @@
 #include <esp_now.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "app.h"
@@ -49,6 +50,7 @@ int g_model_hub = 0, g_model_saved_n = 0;
 bool g_was_replay = false, g_was_rec = false;
 bool g_drv_known = false;
 int g_drv_pct = 0;
+float g_drv_level = -1;  // as last recorded
 
 void model_key(int hub, char* k) { snprintf(k, 8, "h%d", hub); }
 void load_model(int hub) {
@@ -163,10 +165,17 @@ void loop() {
     g_was_replay = false;
     const bool known = linked() && g_hub.connected;
     const int pct = !known ? 0 : (g_auto ? g_target : g_hub.effective);
-    g_pipe.set_drive(known, pct);
+    // the voltage at the motor for it: the controller's power map now x the
+    // hub battery (the map is battery-scaled; this also covers the scaling
+    // running out at 100 %)
+    const float level = known ? trainlink::motor_level(pct, g_hub) : -1.0f;
+    g_pipe.set_drive(known, pct, level);
     const bool rec = sdlog::recording();
-    if (known != g_drv_known || pct != g_drv_pct || (rec && !g_was_rec))
-      sdlog::push_drive(g_pipe.last_t_us(), known, pct);
+    if (known != g_drv_known || pct != g_drv_pct || (rec && !g_was_rec) ||
+        std::fabs(level - g_drv_level) >= 1.0f) {
+      sdlog::push_drive(g_pipe.last_t_us(), known, pct, level);
+      g_drv_level = level;
+    }
     g_was_rec = rec;
     g_drv_known = known;
     g_drv_pct = pct;

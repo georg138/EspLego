@@ -16,6 +16,7 @@
 #include "sim.h"
 #include "spsc_ring.h"
 #include "station_stop.h"
+#include "trainlink.h"
 #include "yaw_filter.h"
 
 using namespace tracking;
@@ -356,8 +357,9 @@ static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* cur
     int64_t t_us;
     bool known;
     int pct;
+    float level;
   };
-  std::vector<Drv> drv;  // "#drv,<t>,<known>,<pct>": the speed setting (sdlog::push_drive)
+  std::vector<Drv> drv;  // "#drv,<t>,<known>,<pct>[,<level>]": the speed setting (sdlog::push_drive)
   float cal[6];
   bool have_cal = false;
   char line[256];
@@ -365,8 +367,9 @@ static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* cur
     long long dt_us = 0;
     int known = 0, pct = 0;
     if (strncmp(line, "#drv,", 5) == 0) {
-      if (sscanf(line + 5, "%lld,%d,%d", &dt_us, &known, &pct) == 3)
-        drv.push_back({dt_us + 1500000, known != 0, pct});
+      float level = -1;
+      if (sscanf(line + 5, "%lld,%d,%d,%f", &dt_us, &known, &pct, &level) >= 3)
+        drv.push_back({dt_us + 1500000, known != 0, pct, level});
       continue;
     }
     if (strncmp(line, "#cal,", 5) == 0) {
@@ -406,7 +409,7 @@ static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* cur
   uint32_t seen = p.segment_count();
   size_t di = 0;
   for (const auto& s : all) {
-    for (; di < drv.size() && drv[di].t_us <= s.t_us; di++) p.set_drive(drv[di].known, drv[di].pct);
+    for (; di < drv.size() && drv[di].t_us <= s.t_us; di++) p.set_drive(drv[di].known, drv[di].pct, drv[di].level);
     p.feed(s);
     const auto& segs = p.segments();
     for (uint32_t k = p.segment_count() - seen; k > 0; k--) {
@@ -1616,6 +1619,46 @@ void test_lower_loop_placed_by_trail_run_027() {
 }
 
 
+// The controller's power map, battery-scaled as on the hub (HubLink::scaled_power):
+// min/max are % of the full voltage, raised as the battery drains, up to 100.
+static trainlink::HubState hub_at(float mv) {
+  trainlink::HubState h;
+  h.battery_mv = uint16_t(mv);
+  auto scaled = [&](int pct) { return std::min(100, int(std::lround(pct * 9000.0f / mv))); };
+  h.power_lo = uint8_t(scaled(10));
+  h.power_hi = uint8_t(scaled(70));
+  return h;
+}
+
+// Learned by the motor level at a full battery, the model still holds when the
+// battery has sagged past what the controller's scaling can make up for; by the
+// bare setting it would not.
+void test_speed_follows_battery() {
+  // the train: speed proportional to the motor voltage above a stall voltage
+  auto truth = [](float level) { return std::max(0.0f, 1.1f * level - 4.0f); };
+  SpeedModel by_level, by_pct;
+  const trainlink::HubState full = hub_at(9000);
+  for (int i = 0; i < 12; i++) {
+    const int pct = 25 + 15 * (i % 4);
+    const float lv = trainlink::motor_level(pct, full);
+    by_level.learn(lv, truth(lv));
+    by_pct.learn(float(pct), truth(lv));
+  }
+  // 5.5 V: max power 70 % of 9 V would need 115 %; the top settings saturate
+  const trainlink::HubState low = hub_at(5500);
+  TEST_ASSERT_EQUAL(100, low.power_hi);
+  for (int pct : {25, 55, 70, 100}) {
+    const float lv = trainlink::motor_level(pct, low);
+    const float v = truth(lv);
+    printf("battery 5.5 V, %d %%: true %.1f, by level %.1f, by setting %.1f cm/s\n", pct, v,
+           by_level.predict(lv), by_pct.predict(float(pct)));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, v, by_level.predict(lv));
+  }
+  // at 100 % the bare setting overshoots (the scaling ran out)
+  const float lv = trainlink::motor_level(100, low);
+  TEST_ASSERT_TRUE(by_pct.predict(100) > truth(lv) + 5);
+}
+
 void test_speed_model_fit() {
   // true v = 0.9 * pct - 6, noisy, at three settings
   SpeedModel m;
@@ -1778,6 +1821,7 @@ int main() {
   RUN_TEST(test_figure8_reversed_run_026);
   RUN_TEST(test_lower_loop_placed_by_trail_run_027);
   RUN_TEST(test_speed_model_fit);
+  RUN_TEST(test_speed_follows_battery);
   RUN_TEST(test_drive_speed_locates_stop);
   return UNITY_END();
 }

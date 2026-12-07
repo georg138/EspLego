@@ -92,7 +92,13 @@ class Pipeline : public StopSource {
   // effective request the controller reports), or unknown. Once the model
   // has learned it (from curves at a steady setting), the locator moves the
   // train by it at once instead of by the last curve's speed.
-  void set_drive(bool known, int pct);
+  // `level`: the voltage at the motor for that setting (% of 9 V, from the
+  // controller's power map and the hub battery: trainlink::motor_level); the
+  // model learns and predicts by it, so a draining battery (once the
+  // controller's scaling runs out) or a changed min/max is followed at once.
+  // Negative: unknown, the setting itself stands in.
+  void set_drive(bool known, int pct, float level = -1);
+  float drive_level() const { return drv_x_; }
   bool drive_known() const { return drv_known_; }
   // The speed the locator uses now (cm/s, curves; x1.12 on straights).
   float speed_now() const;
@@ -127,6 +133,7 @@ class Pipeline : public StopSource {
   int closed_trails_ = 0;
   bool drv_known_ = false;
   int drv_pct_ = 0;
+  float drv_x_ = 0;  // what the model runs on: the level, else |pct|
   int64_t drv_change_us_ = 0;  // when the setting (or knowing it) last changed
   uint32_t speed_learned_ = 0;
   uint32_t lapfind_laps_ = 0;

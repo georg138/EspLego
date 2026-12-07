@@ -219,6 +219,18 @@ The locator (`GraphLocator::update`) and the new-track dead reckoning
   paired with the setting it ran at. A CAL run on the AUTO screen drives
   curves at several settings to cover the range quickly.
 
+**2026-12-07, battery voltage:** the model learns by the voltage at the
+motor, not the bare setting. `HubStatus` gets a second layout
+(`HUB_STATUS2`, 10 bytes per hub; the old one still decodes) with the power
+map `power_lo`/`power_hi` (port A's power at request 1 and 100, battery
+scaling included); `trainlink::power_for` is the one mapping both sides use,
+`trainlink::motor_level` = |power| x battery V as % of 9 V. `set_drive(known,
+pct, level)`: a new setting restarts the steady time, the level drifting
+with the battery does not. Saved models are version 2 (old ones dropped).
+Host test: learned at 9 V, at 5.5 V (scaling saturated) the level model is
+exact, the setting model 10-16 % fast. Needs the controller and the CoreS3
+flashed (the CoreS3 first: it reads both layouts).
+
 ### 1c.1 `SpeedModel` (`lib/tracking/speed_model.{h,cpp}`, pure, host-tested)
 - **`learn(pct, v_cms)`:** one curve at a steady setting, its measured speed.
   - Weighted least squares v = k·pct + c, with forgetting (0.9 per sample)

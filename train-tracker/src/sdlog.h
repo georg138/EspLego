@@ -30,7 +30,7 @@ void push(const tracking::Sample& s);   // main loop, only while recording()
 // The speed setting the hub runs at (Pipeline::set_drive), in the same
 // stream: a "#drv,<t>,<known>,<pct>" line. replay_next() returns it as a
 // sample with gx NaN, gy known, gz pct.
-void push_drive(int64_t t_us, bool known, int pct);
+void push_drive(int64_t t_us, bool known, int pct, float level);
 const char* rec_name();
 uint32_t rec_bytes();
 uint32_t rec_seconds();

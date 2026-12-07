@@ -765,9 +765,16 @@ void draw_auto() {
     snprintf(b, sizeof b, "stops %d  err %+.1fcm  coast %.1fcm", st.stops(), st.last_error_cm(),
              st.coast_cm());
   put(6, 132, b, GREY);
-  // the speed model: cm/s per %, offset, curves learned; and what moves the train on the map
+  // the speed model: cm/s per motor volt (per % with an old controller),
+  // offset, curves learned, the motor voltage now; and whether it moves the
+  // train on the map
   const SpeedModel& m = g_pipe.speed;
-  if (m.ready())
+  const bool volts = drive::linked() && drive::hub().power_hi > 0;
+  const float per_v = 100.0f / (trainlink::kNominalMv / 1000.0f);  // % of 9 V per volt
+  if (m.ready() && volts)
+    snprintf(b, sizeof b, "speed %.1fcm/s/V %+.0f n%d %.1fV %s", m.k() * per_v, m.c(),
+             m.samples(), g_pipe.drive_level() / per_v, g_pipe.speed_from_drive() ? "in use" : "");
+  else if (m.ready())
     snprintf(b, sizeof b, "speed %.2f/%% %+.0f (n %d) %s", m.k(), m.c(), m.samples(),
              g_pipe.speed_from_drive() ? "in use" : "");
   else

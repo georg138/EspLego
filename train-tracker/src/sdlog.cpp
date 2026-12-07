@@ -32,10 +32,12 @@ std::atomic<uint32_t> g_closed{0};  // recordings finished (file closed) since b
 
 tracking::SpscRing<tracking::Sample> g_ring;
 
-// One CSV row; a drive marker (gx NaN, see push_drive) as "#drv,<t>,<known>,<pct>".
+// One CSV row; a drive marker (gx NaN, see push_drive) as
+// "#drv,<t>,<known>,<pct>,<level>" (level -1: unknown).
 int format_row(char* out, const tracking::Sample& s, int64_t t0) {
   const long long t = static_cast<long long>(s.t_us - t0);
-  if (std::isnan(s.gx)) return snprintf(out, 128, "#drv,%lld,%d,%d\n", t, int(s.gy), int(s.gz));
+  if (std::isnan(s.gx))
+    return snprintf(out, 128, "#drv,%lld,%d,%d,%.1f\n", t, int(s.gy), int(s.gz), s.ax);
   return snprintf(out, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n", t, s.gx, s.gy, s.gz, s.ax, s.ay,
                   s.az);
 }
@@ -357,13 +359,14 @@ bool recording() { return g_rec; }
 uint32_t closed_count() { return g_closed; }
 void notify_list_changed() { g_free_dirty = true; ++g_closed; }
 void push(const tracking::Sample& s) { if (g_rec) g_ring.push(s); }
-void push_drive(int64_t t_us, bool known, int pct) {
+void push_drive(int64_t t_us, bool known, int pct, float level) {
   if (!g_rec) return;
   tracking::Sample m;
   m.t_us = t_us;
   m.gx = NAN;
   m.gy = known ? 1.0f : 0.0f;
   m.gz = float(pct);
+  m.ax = level;
   g_ring.push(m);
 }
 const char* rec_name() { return g_recname; }
@@ -446,12 +449,14 @@ bool replay_next(tracking::Sample& s) {
     if (strncmp(line, "#drv,", 5) == 0) {
       long long t = 0;
       int known = 0, pct = 0;
-      if (sscanf(line + 5, "%lld,%d,%d", &t, &known, &pct) == 3) {
+      float level = -1;  // older recordings: no level
+      if (sscanf(line + 5, "%lld,%d,%d,%f", &t, &known, &pct, &level) >= 3) {
         s = tracking::Sample{};
         s.t_us = t;
         s.gx = NAN;
         s.gy = float(known);
         s.gz = float(pct);
+        s.ax = level;
         return true;
       }
       continue;

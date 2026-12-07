@@ -137,19 +137,25 @@ At switches the nearest branch counts, so put the station away from switches.
 
 **Speed model:** while the controller is linked, the tracker knows the
 speed setting the hub runs at (AUTO's target, else the knob's effective
-request). Every curve driven at a steady setting (unchanged since a second
-before it) pairs that setting with the speed the curve gives (steady turn
-rate x radius), and a fit v = k x setting + c (recent curves weigh more)
-learns the train. Once it has 3 curves the locator moves the train by the
+request). The controller also reports its power map (the motor power for
+request 1 and 100, already raised for the hub's battery) and the battery
+voltage, so the tracker turns the setting into the voltage at the motor
+(power x battery). Every curve driven at a steady setting (unchanged since a
+second before it) pairs that voltage with the speed the curve gives (steady
+turn rate x radius), and a fit v = k x voltage + c (recent curves weigh more)
+learns the train. So a battery drained past what the controller's scaling
+makes up for, or a changed min/max, is followed at once (with an older
+controller, without the map, the bare setting stands in). Once it has 3 curves the locator moves the train by the
 setting at once (lagged 0.6 s, as the train speeds up and brakes), not by
 the last curve's speed. So slowing, stopping and restarting on a straight
 no longer put the train too far along the map (simulated: 1.8 cm off after a
 slow-down and a 3 s stop, 39.7 cm with the last curve's speed). The AUTO
-screen shows `speed 0.92/% -6 (n 7) in use`. **CAL** drives 25, 40, 55 and
+screen shows `speed 8.4cm/s/V -6 n7 5.1V in use` (cm/s per motor volt,
+offset, curves, the motor voltage now). **CAL** drives 25, 40, 55 and
 70 % (stops paused), each until 2 curves were learned at it, then cruises
 on (STOP, AUTO or a knob ends it); **CLR** (twice) forgets the model. It is
-kept per hub in flash. Recordings carry the setting as `#drv,<t>,<known>,<pct>`
-lines, which replays (on the device and in the host tests) feed back.
+kept per hub in flash. Recordings carry the setting as
+`#drv,<t>,<known>,<pct>,<level>` lines (level: motor voltage as % of 9 V), which replays (on the device and in the host tests) feed back.
 
 All stops share the coasting learned at each stop. After a stop that stop is
 skipped until the train is past it, so two stops close together both count.

@@ -58,7 +58,7 @@ void SpeedModel::step(float dt, float pct) {
 
 std::string SpeedModel::save() const {
   char b[160];
-  snprintf(b, sizeof b, "spd 1 %d %.6g %.6g %.6g %.6g %.6g %.3g %.3g", n_, w_, sp_, sv_, spp_, spv_,
+  snprintf(b, sizeof b, "spd 2 %d %.6g %.6g %.6g %.6g %.6g %.3g %.3g", n_, w_, sp_, sv_, spp_, spv_,
            pmin_, pmax_);
   return b;
 }
@@ -68,7 +68,7 @@ bool SpeedModel::load(const std::string& s) {
   double w, a, b, c, d;
   float lo, hi;
   if (sscanf(s.c_str(), "spd %d %d %lf %lf %lf %lf %lf %f %f", &ver, &n, &w, &a, &b, &c, &d, &lo, &hi) != 9 ||
-      ver != 1 || n < 0)
+      ver != 2 || n < 0)  // 1: by the bare setting, before the motor level
     return false;
   n_ = n, w_ = w, sp_ = a, sv_ = b, spp_ = c, spv_ = d, pmin_ = lo, pmax_ = hi;
   fit();

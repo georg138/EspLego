@@ -252,6 +252,8 @@ trainlink::HubStatus Panel::status(uint16_t seq) const {
     o.effective = int8_t(x.a.state());
     const int p = x.a.last_power();
     o.power = int8_t(p == Port::kBrake ? 0 : p);
+    o.power_lo = uint8_t(std::min(100, x.a.power_lo()));
+    o.power_hi = uint8_t(std::min(100, x.a.power_hi()));
   }
   return s;
 }

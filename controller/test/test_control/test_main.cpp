@@ -53,6 +53,10 @@ void test_motor_battery_scaling_and_refresh() {
   const size_t n = sent.size();
   p.refresh();  // unchanged: nothing sent
   TEST_ASSERT_EQUAL(n, sent.size());
+  // the power map reported to the coordinator (HubState power_lo/hi)
+  TEST_ASSERT_EQUAL(13, p.power_lo());
+  TEST_ASSERT_EQUAL(90, p.power_hi());
+  TEST_ASSERT_EQUAL(sent.back(), trainlink::power_for(p.state(), p.power_lo(), p.power_hi()));
 }
 
 void test_light_on_while_moving_and_override() {

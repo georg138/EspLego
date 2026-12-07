@@ -14,7 +14,10 @@ constexpr uint8_t kVersion = 1;
 constexpr size_t kMaxPacket = 250;  // ESP-NOW v1
 constexpr int kMaxHubs = 5;         // hub numbers 1..5
 
-enum Type : uint8_t { SPEED = 1, HUB_STATUS = 2 };
+// HUB_STATUS: the first HubStatus layout (8 bytes per hub, no power map);
+// HUB_STATUS2 adds the power map (10 bytes per hub). Both decode; encode
+// writes HUB_STATUS2.
+enum Type : uint8_t { SPEED = 1, HUB_STATUS = 2, HUB_STATUS2 = 3 };
 enum Mode : uint8_t { MANUAL = 0, AUTO = 1 };
 
 // Coordinator -> controller: drive one hub. Sent at 5 Hz and on change; the
@@ -38,7 +41,22 @@ struct HubState {
   int8_t effective = 0;        // the request actually driven (after auto/cap)
   int8_t power = 0;            // motor power % sent to the hub (signed)
   uint16_t battery_mv = 0;     // hub battery, 0 = unknown
+  // The motor's power map now (port A, battery scaling included): request 1
+  // gives power_lo %, request 100 power_hi %, linear between (power_for).
+  // 0/0 = unknown (a HUB_STATUS packet).
+  uint8_t power_lo = 0;
+  uint8_t power_hi = 0;
 };
+
+// The motor power % (signed) the controller sends for a request -100..100
+// with the power map lo..hi: 0 stays 0, 1..100 linear onto lo..hi.
+int power_for(int request, int lo, int hi);
+
+// The voltage at the motor for a request, as % of a nominal 9 V (so it reads
+// like a speed setting): |power_for| x the hub's battery voltage (9 V when
+// unknown). Negative when the power map is unknown (an old controller).
+constexpr float kNominalMv = 9000;
+float motor_level(int request, const HubState& h);
 struct HubStatus {
   uint16_t seq = 0;
   uint8_t n = 0;

@@ -94,7 +94,7 @@ static void replay_step() {
       if (!g_pipe.yaw.calibrated() && sdlog::replay_cal(b, u)) g_pipe.yaw.set_calibration(b, u);
     }
     if (g_pending.t_us > g_replay_clock_us) break;
-    if (std::isnan(g_pending.gx)) g_pipe.set_drive(g_pending.gy > 0.5f, int(g_pending.gz));  // #drv
+    if (std::isnan(g_pending.gx)) g_pipe.set_drive(g_pending.gy > 0.5f, int(g_pending.gz), g_pending.ax);  // #drv
     else g_pipe.feed(g_pending);
     g_have_pending = false;
     if (millis() > budget) break;
