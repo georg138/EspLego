@@ -19,5 +19,8 @@ void begin(const char* const macs[5]);
 bool poll(Event* e);
 bool write(int hub, const uint8_t* data, size_t len);
 int connected_count();
+// For OTA: stop scanning and, after 0.5 s (time for the brake commands), drop
+// every hub link, so Wi-Fi has the radio. Until the next reboot.
+void pause();
 
 }  // namespace ble

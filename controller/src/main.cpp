@@ -102,6 +102,15 @@ void handle_ble() {
   }
 }
 
+// OTA mode: trains stopped, hub links dropped (BLE leaves the radio to
+// Wi-Fi, or the upload breaks off), then join Wi-Fi. Until the next reboot.
+void enter_ota() {
+  if (radio::ota_mode()) return;
+  g_panel.stop_all();
+  ble::pause();
+  radio::start_ota();
+}
+
 void handle_inputs(uint32_t now) {
   for (int k = 0; k < 4; k++) {
     for (int s = io::take_steps(k); s != 0; s += s > 0 ? -1 : 1)
@@ -113,7 +122,7 @@ void handle_inputs(uint32_t now) {
   g_panel.stop_button(s, now);
   if (c && s) {
     if (!g_both_since) g_both_since = now;
-    else if (now - g_both_since > 3000) radio::start_ota();
+    else if (now - g_both_since > 3000) enter_ota();
   } else {
     g_both_since = 0;
   }
@@ -124,7 +133,7 @@ void handle_inputs(uint32_t now) {
     const char ch = char(Serial.read());
     if (ch == '\n' || ch == '\r') {
       line[len] = 0;
-      if (len && std::strcmp(line, "ota") == 0) radio::start_ota();
+      if (len && std::strcmp(line, "ota") == 0) enter_ota();
       len = 0;
     } else if (len < sizeof(line) - 1) {
       line[len++] = ch;
@@ -142,7 +151,7 @@ void setup() {
   setup_hubs();
   g_panel.save_limits = save_limits;
   g_panel.log = [](const char* m) { Serial.println(m); };
-  g_panel.ota = [] { radio::start_ota(); };
+  g_panel.ota = enter_ota;
   g_panel.set_battery_low_v(cfg::kBatteryLowV);
   radio::begin();
   const char* macs[5];

@@ -17,7 +17,7 @@ pio run -e esp32dev -t upload      # first time: over USB (the ESPHome OTA can't
 `include/secrets.h` (gitignored, see `secrets.h.example`): Wi-Fi, OTA password,
 hub MACs, optionally the coordinator's MAC.
 
-**OTA:** hold the **Knob 4 button for 3 s** (or Couple +
+**OTA:** hold the **Knob 4 button for 3 s** (the trains stop and the hub links drop, so Wi-Fi has the radio) (or Couple +
 Stop All together, if wired, or type `ota` on the serial console). The status LED flickers red/blue, the board joins Wi-Fi, then
 `pio run -e esp32dev-ota -t upload --upload-port <ip or esplego-controller.local>`.
 Normally the board stays off the Wi-Fi network: it only sits on the AP's

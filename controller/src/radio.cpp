@@ -140,6 +140,8 @@ void loop(uint32_t now) {
     if (!g_ota_started && WiFi.status() == WL_CONNECTED) {
       ArduinoOTA.setHostname(cfg::kHostname);
       ArduinoOTA.setPassword(OTA_PASSWORD);
+      ArduinoOTA.onStart([] { Serial.println("radio: OTA upload started"); });
+      ArduinoOTA.onError([](ota_error_t e) { Serial.printf("radio: OTA error %d\n", int(e)); });
       ArduinoOTA.begin();
       g_ota_started = true;
       Serial.printf("radio: OTA ready at %s (%s.local)\n", WiFi.localIP().toString().c_str(),

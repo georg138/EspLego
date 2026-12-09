@@ -28,6 +28,7 @@ volatile bool g_conn[kHubs] = {};
 NimBLEAddress g_addr[kHubs];
 volatile uint32_t g_seen_ms[kHubs] = {};
 SemaphoreHandle_t g_lock = nullptr;  // g_addr
+volatile uint32_t g_stop_at = 0;     // pause(): when to drop the links (0 = running)
 
 void push(uint8_t hub, Kind k, const uint8_t* d = nullptr, size_t n = 0) {
   Event e;
@@ -108,6 +109,14 @@ void task(void*) {
   NimBLEScan* scan = NimBLEDevice::getScan();
   uint32_t scan_since = 0, next_scan = 0;
   for (;;) {
+    if (g_stop_at) {  // paused (OTA): no scanning, links dropped, radio left to Wi-Fi
+      if (scan->isScanning()) scan->stop();
+      if (int32_t(millis() - g_stop_at) >= 0)
+        for (int i = 0; i < kHubs; i++)
+          if (g_client[i] && g_client[i]->isConnected()) g_client[i]->disconnect();
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
     bool missing = false;
     for (int i = 0; i < kHubs; i++) {
       if (!g_mac[i].empty() && !g_conn[i] && allowed(i)) missing = true;
@@ -167,6 +176,10 @@ bool write(int hub, const uint8_t* d, size_t n) {
   if (hub < 0 || hub >= kHubs || !g_conn[hub]) return false;
   NimBLERemoteCharacteristic* ch = g_chr[hub];
   return ch && ch->writeValue(d, n, false);
+}
+
+void pause() {
+  if (!g_stop_at) g_stop_at = millis() + 500;  // the brake commands go out first
 }
 
 int connected_count() {
