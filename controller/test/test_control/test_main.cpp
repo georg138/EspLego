@@ -347,6 +347,27 @@ void test_hub1_stall_stops_it() {
 
 // ---------------- HubLink (protocol state) ----------------
 
+void test_hublink_ports_announced_before_ready() {
+  // The hub sends Hub Attached I/O right after notifications are enabled,
+  // which reaches HubLink before on_ready(): the voltage sensor must still
+  // be set up.
+  lwp3::HubLink h;
+  std::vector<std::vector<uint8_t>> out;
+  h.set_writer([&](const uint8_t* d, size_t n) { out.emplace_back(d, d + n); });
+  h.set_battery_full_mv(9000);
+  const uint8_t vatt[] = {0x0F, 0x00, 0x04, 0x3C, 0x01, 0x14, 0x00, 0, 0, 0, 0, 0, 0, 0, 0};
+  h.on_notify(vatt, sizeof vatt);
+  TEST_ASSERT_EQUAL(0, out.size());  // not ready: nothing written
+  h.on_ready();
+  int info = 0, setup = 0;
+  for (auto& m : out) {
+    if (m.size() > 3 && m[2] == 0x22 && m[3] == 0x3C) info++;   // port mode information request
+    if (m.size() > 3 && m[2] == 0x41 && m[3] == 0x3C) setup++;  // port input format setup
+  }
+  TEST_ASSERT_EQUAL(2, info);
+  TEST_ASSERT_EQUAL(1, setup);
+}
+
 void test_hublink_attach_feedback_retry_voltage() {
   lwp3::HubLink h;
   std::vector<std::vector<uint8_t>> out;
@@ -484,6 +505,7 @@ int main() {
   RUN_TEST(test_sleep_after_idle_but_not_in_auto);
   RUN_TEST(test_hub1_stall_stops_it);
   RUN_TEST(test_hublink_attach_feedback_retry_voltage);
+  RUN_TEST(test_hublink_ports_announced_before_ready);
   RUN_TEST(test_power_mode_from_coordinator);
   RUN_TEST(test_limits_from_coordinator);
   return UNITY_END();

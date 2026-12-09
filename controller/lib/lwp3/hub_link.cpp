@@ -17,6 +17,23 @@ bool HubLink::command(uint8_t port, const std::vector<uint8_t>& m) {
 void HubLink::on_ready() {
   ready_ = true;
   write(encode_hub_property_enable_updates(HUB_PROP_BATTERY_VOLTAGE));
+  // The hub announces its ports as soon as notifications are on, which can be
+  // before we are ready to write: set up the sensors that attached meanwhile.
+  setup_inputs();
+}
+
+void HubLink::setup_inputs() {
+  if (!ready_) return;
+  // Battery voltage sensor: learn its scale, then subscribe (delta 40 raw is
+  // about 0.1 V on the Train Hub).
+  if (voltage_port_ != 0xFF) {
+    write(encode_port_mode_information_request(voltage_port_, 0, MODE_INFO_RAW));
+    write(encode_port_mode_information_request(voltage_port_, 0, MODE_INFO_SI));
+    write(encode_port_input_format_setup(voltage_port_, 0, true, 40));
+  }
+  if (speedometer_ && attached(DUPLO_PORT_SPEEDOMETER))
+    command(DUPLO_PORT_SPEEDOMETER,
+            encode_port_input_format_setup(DUPLO_PORT_SPEEDOMETER, MODE_SPEEDOMETER_SPEED, true));
 }
 
 void HubLink::on_disconnected() {
@@ -76,16 +93,8 @@ void HubLink::on_notify(const uint8_t* d, size_t n) {
   if (io.attached) attached_ |= uint64_t{1} << io.port;
   else attached_ &= ~(uint64_t{1} << io.port);
   if (io.attached) {
-    // Battery voltage sensor: learn its scale, then subscribe (delta 40 raw is
-    // about 0.1 V on the Train Hub).
-    if (io.io_type_id == IO_TYPE_VOLTAGE && full_mv_ > 0) {
-      voltage_port_ = io.port;
-      write(encode_port_mode_information_request(io.port, 0, MODE_INFO_RAW));
-      write(encode_port_mode_information_request(io.port, 0, MODE_INFO_SI));
-      write(encode_port_input_format_setup(io.port, 0, true, 40));
-    }
-    if (speedometer_ && io.port == DUPLO_PORT_SPEEDOMETER)
-      command(io.port, encode_port_input_format_setup(io.port, MODE_SPEEDOMETER_SPEED, true));
+    if (io.io_type_id == IO_TYPE_VOLTAGE && full_mv_ > 0) voltage_port_ = io.port;
+    if (io.io_type_id == IO_TYPE_VOLTAGE || io.port == DUPLO_PORT_SPEEDOMETER) setup_inputs();
   } else {
     if (io.port < kMotorPorts) pending_[io.port] = {};
     if (io.port == voltage_port_) {

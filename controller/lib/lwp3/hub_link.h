@@ -65,6 +65,7 @@ class HubLink {
   void send_pending(uint8_t port, uint32_t now_ms);
   void handle_feedback(const uint8_t* d, size_t n);
   void handle_voltage(const uint8_t* p, size_t n);
+  void setup_inputs();  // voltage sensor and speedometer subscriptions (once ready)
 
   Writer write_;
   bool ready_ = false;
