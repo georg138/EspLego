@@ -56,6 +56,7 @@ screen) lists the `run_NNN.csv` files with download and delete. For scripts:
 
 ```sh
 curl http://esplego-tracker-1.local/list.txt            # "name size" per line
+curl http://esplego-tracker-1.local/layout.txt          # the saved map (read-only)
 curl -O http://esplego-tracker-1.local/run_004.csv
 for f in $(curl -s http://esplego-tracker-1.local/list.txt | cut -d' ' -f1); do
   curl -sO http://esplego-tracker-1.local/$f; done          # all of them

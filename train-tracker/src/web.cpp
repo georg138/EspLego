@@ -166,6 +166,14 @@ void handle_delete() {
   g_srv->send(ok ? 303 : 404, "text/plain", ok ? "deleted\n" : "not found\n");
 }
 
+// The saved map (read-only), to look at it on a computer.
+void handle_layout() {
+  Busy b;
+  std::string t;
+  if (!sdlog::read_text("/layout.txt", &t)) { g_srv->send(404, "text/plain", "no layout\n"); return; }
+  g_srv->send(200, "text/plain", t.c_str());
+}
+
 void task(void*) {
   for (;;) {
     g_srv->handleClient();
@@ -180,6 +188,7 @@ void begin() {
   g_srv = new WebServer(80);
   g_srv->on("/", HTTP_GET, handle_index);
   g_srv->on("/list.txt", HTTP_GET, handle_list);
+  g_srv->on("/layout.txt", HTTP_GET, handle_layout);
   g_srv->on("/delete", HTTP_POST, handle_delete);
   g_srv->onNotFound([] {
     if (g_srv->method() == HTTP_GET) handle_file();
