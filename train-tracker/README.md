@@ -278,8 +278,11 @@ driven (switch thrown, track changed) drops it, and it is found again after two
 laps of the new route. The LAP screen's top line shows it in cyan, e.g.
 `x3 gyro-0.7% L4 L4 L8w L1k R1k` (laps in a row, gyro correction, the lap).
 Each found lap's measured angle (the BMI270 reads ~0.5-1 % high: 361-363 deg
-per lap) also corrects the gyro scale, within +-2 % per lap and +-3 % in
-total; it is relearned after every boot.
+per lap) also corrects the gyro scale, within +-3 % of the gyro's own
+reading (a lap read wrong is further off and ignored); it is relearned after
+every boot. (Until 2026-12-09 the +-2 % was checked against the scale in use,
+so a scale that had drifted 2 % off could never come back and kept misreading
+the curves.)
 
 The map: each curve is pieces x 22.5 deg of R40 (32 cm) or R56 (44.8 cm).
 R40 or R56 is decided per lap position from its accel radius averaged over
@@ -376,7 +379,12 @@ trailing) it may be a known route driven the other way round, and placed
 onto each route in turn it may lie on that route's track (95 % of it within
 15 cm, the same way): a misread (a one-piece curve read as a kink or not, a
 straight a piece off). Either only counts as that route seen again; the
-map stays. A new route is kept in whichever direction places it.
+map stays. The same goes for a lap with the same left/right curve pattern
+lying mostly on a route's track (80 % within 30 cm): the same loop read
+another way (a curve piece moved from one curve to the next). But when 3 laps
+in a row read a route the same other way, that reading replaces it, so a
+route learned wrong (e.g. the figure 8's toe-to-toe switches read 61 cm
+apart) corrects itself. A new route is kept in whichever direction places it.
 Up to 6 routes; when full, the unplaced route found longest ago makes room,
 placed ones never do (the graph is built from them): with all placed, a new
 route is not added and MAP says "layout full". On a loaded layout, two laps

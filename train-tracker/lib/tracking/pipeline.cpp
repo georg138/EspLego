@@ -69,8 +69,12 @@ void Pipeline::learn_scale() {
   const float got = std::fabs(lapfind.last_lap_deg());
   if (k == 0 || got <= 0) return;
   const float ratio = 360.0f * std::abs(k) / got;
-  if (std::fabs(ratio - 1.0f) > 0.02f) return;
   const float target = yaw.scale() * ratio;
+  // A lap read wrong (a curve missed or doubled) is >= 6 % off. Checked on
+  // the gyro's own reading, not on the scale now: checked against the scale
+  // now, a scale 2 % off rejected every lap and could never come back (the
+  // CoreS3 at 0.975 instead of 0.995 misread the figure 8's curves).
+  if (target < 0.97f || target > 1.03f) return;
   ++scale_laps_;
   // half of the first lap's correction, later ones averaged in
   const float w = scale_laps_ <= 1 ? 0.5f : 0.25f;

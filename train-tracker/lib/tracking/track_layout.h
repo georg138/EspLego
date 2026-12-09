@@ -35,6 +35,9 @@ class TrackLayout {
     // curve misread, a straight a piece off) is that route, not a new one.
     float on_cm = 15.0f;
     float on_share = 0.95f;
+    // the same loop read another way (a curve piece moved between curves)
+    float rival_cm = 30.0f;
+    float rival_share = 0.8f;
     // A route sharing no curves with the layout, placed by a guide (the loop
     // NewTrack drew for it by dead reckoning, 10-25 cm off): fitted to it
     // within guide_fit_cm rms, then snapped onto the straight route of the
@@ -61,14 +64,24 @@ class TrackLayout {
     int seen = 1;                        // laps found as this route (also misread or reversed)
     std::vector<GuidePt> guide;          // where it was drawn (layout frame), if anywhere
     bool by_guide = false;               // placed by its guide (not by shared curves)
+    // Laps lying on this route's track but read as another sequence (a
+    // misread, or this route was the misread one): the latest such reading
+    // and how many in a row read the same; kReplaceAfter of them replace
+    // the route's map. Reset by a lap read as the route itself. Not saved.
+    TrackMap alt;
+    std::string alt_sig;
+    int alt_n = 0;
   };
+  static constexpr int kReplaceAfter = 3;
 
   void set_params(const Params& p) { p_ = p; }
   void clear();
   // A lap was (re)found and laid out as `m`: refresh the route with the
   // same sequence (its newer measurement replaces the map); the same route
   // driven the other way round or lying on a placed route's track (a
-  // misread) only counts as seen; else add it (in whichever direction
+  // misread) only counts as seen, unless kReplaceAfter laps in a row read
+  // it as the same other sequence: then that replaces it (a first lap read
+  // wrong is corrected by the laps after it); else add it (in whichever direction
   // places it onto the layout) and place what can be placed. Full: an
   // unplaced route makes room (the oldest), placed ones never do (the
   // track graph is built from them).
@@ -125,9 +138,15 @@ class TrackLayout {
   void update_frame();
   void merge();
   void rebuild();  // place, frame, merge, graph
+  void set_map(int i, const TrackMap& m);  // a new reading of route i (keeps the frame)
   // Does placed b lie on route ri's track (on_share of its points within
   // on_cm, same direction)?
-  bool lies_on(const Route& b, int ri) const;
+  bool lies_on(const Route& b, int ri) const { return lies_on(b, ri, p_.on_cm, p_.on_share); }
+  bool lies_on(const Route& b, int ri, float on_cm, float share) const;
+  // Is placed b route ri read another way: the same left/right curve pattern
+  // (piece counts may differ) and its track near ri's (rival_cm, rival_share)?
+  bool rival(const Route& b, int ri) const;
+  static std::string turns(const TrackMap& m);  // "LRRL..", smallest rotation
 
   Params p_;
   std::vector<Route> r_;

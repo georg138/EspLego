@@ -66,22 +66,8 @@ TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   if (!m.valid()) return REFRESHED;
   int i = find(m);
   if (i >= 0) {
-    if (i == ref_) {
-      // the layout frame is route 0's own: a new reading of it shifts it a
-      // little; guides (drawn in the old frame) move with it
-      Route nb;
-      nb.map = m;
-      if (place(nb, r_[i])) {  // new frame -> old (r_[i] is the identity)
-        for (auto& r : r_)
-          for (auto& g : r.guide) {
-            const float dx = g.x - nb.tx, dy = g.y - nb.ty;
-            g.x = nb.c * dx + nb.s * dy;
-            g.y = -nb.s * dx + nb.c * dy;
-            g.h -= std::atan2(nb.s, nb.c) / kRad;
-          }
-      }
-    }
-    r_[i].map = m;
+    set_map(i, m);
+    r_[i].alt_n = 0;
     r_[i].stamp = stamp;
     ++r_[i].seen;
     rebuild();
@@ -107,9 +93,26 @@ TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
       if (!r_[ai].placed || !place(b, r_[ai])) continue;
       if (!placed) keep = v;  // the first direction that places it
       placed = true;
-      if (lies_on(b, ai)) {
-        r_[ai].stamp = stamp;
-        ++r_[ai].seen;
+      if (lies_on(b, ai) || rival(b, ai)) {
+        Route& a = r_[ai];
+        a.stamp = stamp;
+        ++a.seen;
+        const std::string sig = signature(*v);
+        if (sig == a.alt_sig) {
+          ++a.alt_n;
+        } else {
+          a.alt_sig = sig;
+          a.alt_n = 1;
+        }
+        a.alt = *v;
+        if (a.alt_n >= kReplaceAfter) {  // read this way again and again: it is this way
+          const TrackMap alt = a.alt;
+          a.alt_n = 0;
+          a.alt_sig.clear();
+          set_map(ai, alt);
+          a.sig = sig;
+          rebuild();
+        }
         return REFRESHED;
       }
     }
@@ -130,6 +133,25 @@ TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   r_.push_back(r);
   rebuild();
   return r_.back().placed ? ADDED : UNPLACED;
+}
+
+void TrackLayout::set_map(int i, const TrackMap& m) {
+  if (i == ref_) {
+    // the layout frame is route 0's own: a new reading of it shifts it a
+    // little; guides (drawn in the old frame) move with it
+    Route nb;
+    nb.map = m;
+    if (place(nb, r_[i])) {  // new frame -> old (r_[i] is the identity)
+      for (auto& r : r_)
+        for (auto& g : r.guide) {
+          const float dx = g.x - nb.tx, dy = g.y - nb.ty;
+          g.x = nb.c * dx + nb.s * dy;
+          g.y = -nb.s * dx + nb.c * dy;
+          g.h -= std::atan2(nb.s, nb.c) / kRad;
+        }
+    }
+  }
+  r_[i].map = m;
 }
 
 bool TrackLayout::set_guide(int i, const std::vector<GuidePt>& pts) {
@@ -544,7 +566,19 @@ void TrackLayout::merge() {
   }
 }
 
-bool TrackLayout::lies_on(const Route& b, int ri) const {
+std::string TrackLayout::turns(const TrackMap& m) {
+  std::string t;
+  for (int i : curves(m)) t += m.elems()[i].turn_deg >= 0 ? 'L' : 'R';
+  std::string best = t;
+  for (size_t r = 1; r < t.size(); r++) best = std::min(best, t.substr(r) + t.substr(0, r));
+  return best;
+}
+
+bool TrackLayout::rival(const Route& b, int ri) const {
+  return turns(b.map) == turns(r_[ri].map) && lies_on(b, ri, p_.rival_cm, p_.rival_share);
+}
+
+bool TrackLayout::lies_on(const Route& b, int ri, float on_cm, float share) const {
   // b's track every merge_step_cm, layout frame
   struct P { float x, y, h; };
   auto sample = [&](const Route& r, std::vector<P>* out) {
@@ -569,15 +603,15 @@ bool TrackLayout::lies_on(const Route& b, int ri) const {
     int on = 0;
     for (const P& q : pb)
       for (const P& o : pa) {
-        if (std::fabs(o.x - q.x) > p_.on_cm || std::fabs(o.y - q.y) > p_.on_cm) continue;
+        if (std::fabs(o.x - q.x) > on_cm || std::fabs(o.y - q.y) > on_cm) continue;
         float dh = std::fmod(std::fabs(o.h - q.h), 360.0f);
         dh = std::min(dh, 360.0f - dh);
-        if (std::hypot(o.x - q.x, o.y - q.y) <= p_.on_cm && dh <= p_.merge_deg) {
+        if (std::hypot(o.x - q.x, o.y - q.y) <= on_cm && dh <= p_.merge_deg) {
           ++on;
           break;
         }
       }
-    return on >= p_.on_share * pb.size();
+    return on >= share * pb.size();
   }
 }
 

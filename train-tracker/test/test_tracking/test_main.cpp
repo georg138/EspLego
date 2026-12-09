@@ -1620,6 +1620,45 @@ void test_lower_loop_placed_by_trail_run_027() {
 }
 
 
+// The map saved on the CoreS3 (2026-12-09): the figure 8's upper loop read
+// with a curve piece moved (+22.5 -67.5 +22.5 ... -157.5 instead of +22.5
+// -45 +22.5 ... -180), so its two switches 61 cm apart instead of toe to
+// toe. Laps read right only counted as misreads of it; now kReplaceAfter
+// of them in a row replace it.
+void test_wrong_route_replaced_by_repeated_laps() {
+  std::string path = __FILE__;
+  path = path.substr(0, path.find_last_of('/')) + "/../data/layout_wrong_switches.txt";
+  FILE* f = fopen(path.c_str(), "r");
+  TEST_ASSERT_NOT_NULL(f);
+  std::string txt;
+  char b[512];
+  size_t n;
+  while ((n = fread(b, 1, sizeof b, f)) > 0) txt.append(b, n);
+  fclose(f);
+  Pipeline p;
+  TEST_ASSERT_TRUE(p.load_layout(txt));
+  auto apart = [](const TrackGraph& G) {
+    return G.switches().size() == 2 ? std::hypot(G.switches()[0].x - G.switches()[1].x,
+                                                 G.switches()[0].y - G.switches()[1].y)
+                                    : -1.0f;
+  };
+  printf("wrong map: switches %.1f cm apart\n", apart(p.layout.graph()));
+  TEST_ASSERT_TRUE(apart(p.layout.graph()) > 40);
+  std::vector<Segment> v;
+  double fixed_at = 0;
+  replay_into(p, "run_033.csv", &v, [&](const Pipeline& q) {
+    const float d = apart(q.layout.graph());
+    if (!fixed_at && d >= 0 && d < 1) fixed_at = q.last_t_us() / 1e6 - 1.5;
+  });
+  printf("end: apart %.1f, gyro scale %.4f\n", apart(p.layout.graph()), p.yaw.scale());
+  printf("run 33 on it: switches toe to toe from %.1f s, %d route(s), seen %d\n", fixed_at,
+         int(p.layout.routes().size()), p.layout.routes()[0].seen);
+  TEST_ASSERT_TRUE(fixed_at > 0);
+  TEST_ASSERT_EQUAL_INT(1, int(p.layout.routes().size()));
+  TEST_ASSERT_EQUAL_INT(1, p.layout.placed_count());
+  TEST_ASSERT_TRUE(apart(p.layout.graph()) < 1);
+}
+
 // A loop with switches (the simulated figure 8, both loops in turn) in
 // AUTO with TRAIL stops: learn the layout and the speed model (the cruise
 // alternates 30/50 % so it gets slope and offset), then let the stop program
@@ -1984,6 +2023,7 @@ int main() {
   RUN_TEST(test_switch_distance_on_run_022);
   RUN_TEST(test_figure8_reversed_run_026);
   RUN_TEST(test_lower_loop_placed_by_trail_run_027);
+  RUN_TEST(test_wrong_route_replaced_by_repeated_laps);
   RUN_TEST(test_speed_model_fit);
   RUN_TEST(test_speed_follows_battery);
   RUN_TEST(test_auto_stops_at_switch_simulated);
