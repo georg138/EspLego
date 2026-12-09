@@ -28,6 +28,7 @@ volatile bool g_conn[kHubs] = {};
 NimBLEAddress g_addr[kHubs];
 volatile uint32_t g_seen_ms[kHubs] = {};
 SemaphoreHandle_t g_lock = nullptr;  // g_addr
+volatile bool g_off = false;         // deinitialised (OTA)
 volatile uint32_t g_stop_at = 0;     // pause(): when to drop the links (0 = running)
 
 void push(uint8_t hub, Kind k, const uint8_t* d = nullptr, size_t n = 0) {
@@ -111,9 +112,21 @@ void task(void*) {
   for (;;) {
     if (g_stop_at) {  // paused (OTA): no scanning, links dropped, radio left to Wi-Fi
       if (scan->isScanning()) scan->stop();
-      if (int32_t(millis() - g_stop_at) >= 0)
+      const int32_t since = int32_t(millis() - g_stop_at);
+      if (since >= 0)
         for (int i = 0; i < kHubs; i++)
           if (g_client[i] && g_client[i]->isConnected()) g_client[i]->disconnect();
+      if (since >= 1500) {
+        // Bluetooth off entirely: only then may Wi-Fi leave modem sleep
+        for (int i = 0; i < kHubs; i++) {
+          g_conn[i] = false;
+          g_chr[i] = nullptr;
+        }
+        NimBLEDevice::deinit(true);
+        Serial.println("ble: off (OTA)");
+        g_off = true;
+        vTaskDelete(nullptr);
+      }
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
@@ -181,6 +194,8 @@ bool write(int hub, const uint8_t* d, size_t n) {
 void pause() {
   if (!g_stop_at) g_stop_at = millis() + 500;  // the brake commands go out first
 }
+
+bool off() { return g_off; }
 
 int connected_count() {
   int n = 0;

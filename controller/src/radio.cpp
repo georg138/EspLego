@@ -1,5 +1,7 @@
 #include "radio.h"
 
+#include "ble.h"
+
 #include <Arduino.h>
 #include <ArduinoOTA.h>
 #include <Preferences.h>
@@ -27,7 +29,7 @@ uint16_t g_last_seq = 0;
 uint8_t g_channel = 0;
 bool g_scanning = false;
 uint32_t g_next_scan = 0;
-bool g_ota = false, g_ota_started = false;
+bool g_ota = false, g_ota_started = false, g_ota_awake = false;
 Preferences g_prefs;
 
 bool parse_mac(const char* s, uint8_t* out) {
@@ -137,6 +139,13 @@ void loop(uint32_t now) {
     g_scanning = true;
   }
   if (g_ota) {
+    // Wi-Fi may leave modem sleep (needed next to Bluetooth) once BLE is off:
+    // with it, pings took 0.1-0.8 s and uploads broke off.
+    if (!g_ota_awake && ble::off()) {
+      g_ota_awake = true;
+      WiFi.setSleep(false);
+      Serial.println("radio: Wi-Fi power save off (OTA)");
+    }
     if (!g_ota_started && WiFi.status() == WL_CONNECTED) {
       ArduinoOTA.setHostname(cfg::kHostname);
       ArduinoOTA.setPassword(OTA_PASSWORD);

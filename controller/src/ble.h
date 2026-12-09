@@ -20,7 +20,10 @@ bool poll(Event* e);
 bool write(int hub, const uint8_t* data, size_t len);
 int connected_count();
 // For OTA: stop scanning and, after 0.5 s (time for the brake commands), drop
-// every hub link, so Wi-Fi has the radio. Until the next reboot.
+// every hub link, then (1.5 s) switch Bluetooth off, so Wi-Fi has the radio.
+// Until the next reboot.
 void pause();
+// pause() finished: Bluetooth is off (1.5 s after pause()).
+bool off();
 
 }  // namespace ble
