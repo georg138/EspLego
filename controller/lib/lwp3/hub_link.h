@@ -49,6 +49,10 @@ class HubLink {
   bool attached(uint8_t port) const { return port < kMaxPortIds && ((attached_ >> port) & 1); }
   int battery_pct() const { return battery_pct_; }  // -1 unknown
   float voltage_mv() const { return voltage_mv_; }  // NAN unknown
+  // Diagnostics: the voltage sensor's port (0xFF none) and scale (0 unknown).
+  uint8_t voltage_port() const { return voltage_port_; }
+  float voltage_raw_max() const { return raw_max_; }
+  float voltage_si_max() const { return si_max_; }
   bool speed_valid() const { return speed_valid_; }
   int16_t speed() const { return speed_; }
 
@@ -82,6 +86,9 @@ class HubLink {
   uint16_t full_mv_ = 0;
   uint8_t voltage_port_ = 0xFF;
   float raw_max_ = 0, si_max_ = 0;
+  static constexpr int kVoltTries = 10;
+  int volt_tries_ = 0;
+  uint32_t volt_next_ms_ = 0;
   float voltage_mv_ = NAN;  // smoothed
   float cap_mv_ = NAN;      // used by scaled_power(), moved in >= 50 mV steps
   int battery_pct_ = -1;

@@ -44,6 +44,8 @@ void HubLink::on_disconnected() {
   feedback_seen_ = false;
   voltage_port_ = 0xFF;
   raw_max_ = si_max_ = 0;
+  volt_tries_ = 0;
+  volt_next_ms_ = 0;
   voltage_mv_ = cap_mv_ = NAN;
   battery_pct_ = -1;
   speed_valid_ = false;
@@ -127,6 +129,17 @@ void HubLink::send_pending(uint8_t port, uint32_t now_ms) {
 }
 
 void HubLink::loop(uint32_t now_ms) {
+  // The voltage sensor set up but no value yet: ask again (the setup writes
+  // go without response and can be lost), every 2 s, 10 times.
+  if (ready_ && voltage_port_ != 0xFF && std::isnan(voltage_mv_) && volt_tries_ < kVoltTries &&
+      int32_t(now_ms - volt_next_ms_) >= 0) {
+    if (volt_next_ms_ != 0) {
+      volt_tries_++;
+      setup_inputs();
+    }
+    volt_next_ms_ = now_ms + 2000;
+    if (volt_next_ms_ == 0) volt_next_ms_ = 1;
+  }
   // Retries only once the hub has sent any feedback, so a hub that never
   // does is not flooded with re-sends.
   if (!ready_ || !feedback_seen_) return;

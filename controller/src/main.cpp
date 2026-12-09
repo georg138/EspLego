@@ -202,6 +202,13 @@ void loop() {
     Serial.printf("hubs %d, ch %u, rx %u/%u, batt %.2f V, auto %d\n", ble::connected_count(),
                   radio::channel(), unsigned(radio::rx_count()),
                   unsigned(radio::sent_count()), io::battery_v(), g_panel.any_auto());
+    for (int i = 0; i < 5; i++) {
+      const lwp3::HubLink& L = g_link[i];
+      if (!g_panel.hub(i + 1).connected) continue;
+      Serial.printf("  hub %d: voltage port %d, scale %.0f/%.0f, %.0f mV\n", i + 1,
+                    L.voltage_port() == 0xFF ? -1 : int(L.voltage_port()), L.voltage_raw_max(),
+                    L.voltage_si_max(), L.voltage_mv());
+    }
   }
   if (g_panel.sleep_now()) {
     delay(100);

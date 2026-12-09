@@ -402,6 +402,30 @@ void test_hublink_ports_announced_before_ready() {
   }
   TEST_ASSERT_EQUAL(2, info);
   TEST_ASSERT_EQUAL(1, setup);
+  // no value yet: the setup is asked again every 2 s
+  size_t n = out.size();
+  h.loop(100);
+  TEST_ASSERT_EQUAL(n, out.size());
+  h.loop(2100);
+  TEST_ASSERT_EQUAL(n + 3, out.size());
+  // the scale and a value arrive: no more asking
+  auto range = [&](uint8_t type, float mx) {
+    uint8_t m[14] = {14, 0, 0x44, 0x3C, 0, type};
+    float mn = 0;
+    memcpy(m + 6, &mn, 4);
+    memcpy(m + 10, &mx, 4);
+    h.on_notify(m, sizeof m);
+  };
+  range(0x01, 3893.0f);
+  range(0x03, 9600.0f);
+  const int16_t raw = int16_t(8000.0f * 3893.0f / 9600.0f);
+  const uint8_t val[] = {6, 0, 0x45, 0x3C, uint8_t(raw), uint8_t(raw >> 8)};
+  h.on_notify(val, sizeof val);
+  TEST_ASSERT_FLOAT_WITHIN(5, 8000, h.voltage_mv());
+  n = out.size();
+  h.loop(4200);
+  h.loop(6300);
+  TEST_ASSERT_EQUAL(n, out.size());
 }
 
 void test_hublink_attach_feedback_retry_voltage() {
