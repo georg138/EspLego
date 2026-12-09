@@ -28,9 +28,11 @@ miss ESP-NOW frames). It finds the channel with an active scan probing for
 ## What it does (same as the ESPHome version)
 
 - Knob N drives hub N (knob 1 drives hub 5 while only hub 5 is connected); absolute
-  knob: ±2 detents dead zone, then 5 % per detent; a hub connecting re-zeroes it.
-- Request 1..100 maps onto min..max power (% of the full-battery voltage, scaled
-  up as the hub's battery drains); port B is the headlight (on while moving).
+  knob: ±2 detents dead zone, then the motor's min power on the first detent and
+  5 % more per detent up to its max; a hub connecting re-zeroes it.
+- The knob's value is the motor power itself, held within min..max (% of the
+  full-battery voltage, scaled up as the hub's battery drains); port B is the
+  headlight (on while moving). (ESPHome: a request 1..100 mapped onto min..max.)
 - Knob click (50–350 ms) brakes its hub(s) and puts the headlight back to automatic;
   coupled: stops all.
 - Hold a knob's button and turn: knob 1 = headlight brightness, knob 2 = min

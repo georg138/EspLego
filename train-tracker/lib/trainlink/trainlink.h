@@ -19,7 +19,9 @@ constexpr int kMaxHubs = 5;         // hub numbers 1..5
 // decode; encode writes HUB_STATUS2.
 enum Type : uint8_t { SPEED = 1, HUB_STATUS = 2, HUB_STATUS2 = 3, LIMITS = 4 };
 // MANUAL: the knob drives. AUTO: the coordinator sends a request -100..100
-// (like a knob: mapped onto min..max, battery-scaled by the controller).
+// (like a knob: since 2026-12-09 the controller takes it as the power % of
+// the full-battery voltage, held within min..max and battery-scaled; older
+// controllers mapped 1..100 onto min..max).
 // POWER: the coordinator sends the motor power % itself (it maps and scales:
 // power_for_request), the controller applies it as is.
 enum Mode : uint8_t { MANUAL = 0, AUTO = 1, POWER = 2 };
@@ -49,7 +51,7 @@ struct HubState {
   bool connected = false;
   Mode mode = MANUAL;          // what the controller is doing for this hub now
   bool knob_took_over = false; // was AUTO, a knob turn/press made it MANUAL
-  int8_t knob = 0;             // the knob's request -100..100
+  int8_t knob = 0;             // the knob's request -100..100 (power % within min..max)
   int8_t effective = 0;        // the request actually driven (after auto/cap)
   int8_t power = 0;            // motor power % sent to the hub (signed)
   uint16_t battery_mv = 0;     // hub battery, 0 = unknown

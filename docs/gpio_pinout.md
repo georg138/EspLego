@@ -60,8 +60,9 @@ own resistors then act as pull-downs (lines idle low, go high on contact) and it
 onboard debounce stays in place, so no internal or external resistor is needed
 (and the input-only pins are fine). Bench-tested clean with
 `esphome/knob-test.yaml`. Turning a knob sets its hub's speed from the knob's position relative to a fixed
-zero position (`knob_step` = 5 % per detent beyond a +-2 detent dead zone, so one
-full turn of a 20-detent KY-040 goes 0 to 100); pressing it stops that hub.
+zero position (beyond a +-2 detent dead zone: the motor's min power, then 5 % per
+detent up to its max; in the ESPHome version 5 % per detent of a 0..100 request);
+pressing it stops that hub.
 While a knob's button is held, turning a knob adjusts that held knob's train
 instead of a speed: Knob 1 = headlight brightness (10 % per detent, a click puts it
 back to automatic), Knob 2 = min power, Knob 3 = max power (5 % per detent; both

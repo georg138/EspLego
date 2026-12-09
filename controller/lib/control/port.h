@@ -7,9 +7,9 @@ namespace control {
 // One hub port: a train motor or a Powered Up light (from the ESPHome
 // LWP3MotorNumber). Pure: power goes out through `send`, the battery scaling
 // comes in through `scaled`.
-//  - Motor: a request 1..100 maps linearly onto min..max power (sign kept, 0
-//    stays 0), both % of the full-battery voltage, so a motor that needs a
-//    minimum power never sits in a dead zone.
+//  - Motor: a request is the motor power in % of the full-battery voltage,
+//    held within min..max (sign kept, 0 stays 0), so a motor that needs a
+//    minimum power never sits in a dead zone; scaled up as the battery drains.
 //  - Light: on while the last request was nonzero, or a manual brightness.
 class Port {
  public:
@@ -21,11 +21,12 @@ class Port {
   void configure(bool light, uint8_t min_power, uint8_t max_power);
   bool is_light() const { return light_; }
 
-  // A speed request -100..100.
+  // A speed request -100..100: the power % (of full battery), within min..max.
   void control(int32_t request);
   // Motor: run at this power % (-100..100) as is: no min/max map, no battery
-  // scaling (the coordinator did both). state() reads back the request that
-  // power stands for, so a knob taking over continues from there. Light:
+  // scaling (the coordinator did both). state() reads back the setting that
+  // power stands for (battery scaling undone), so a knob taking over
+  // continues from there. Light:
   // like a request.
   void control_power(int32_t power);
   bool raw() const { return raw_; }
@@ -50,7 +51,8 @@ class Port {
   uint8_t default_min() const { return def_min_; }
   uint8_t default_max() const { return def_max_; }
 
-  // What the UI/knobs read back: a motor's request, a light's brightness.
+  // What the UI/knobs read back: a motor's power % (within min..max, before
+  // battery scaling), a light's brightness.
   int32_t state() const { return state_; }
   int8_t last_power() const { return last_power_; }
   // Motor: the power map now (battery scaling included), request 1 -> lo,
@@ -59,6 +61,7 @@ class Port {
   int power_hi() const;
 
  private:
+  int32_t effective(int32_t request) const;  // held within min..max
   int8_t mapped(int32_t request) const;
   void out(int8_t power);
   void apply_light();

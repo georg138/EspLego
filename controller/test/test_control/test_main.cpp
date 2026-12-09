@@ -30,9 +30,12 @@ void test_motor_maps_onto_min_max() {
   p.control(0);
   TEST_ASSERT_EQUAL(0, sent.back());
   TEST_ASSERT_EQUAL(0, p.state());
-  p.control(50);
-  TEST_ASSERT_EQUAL(50, p.state());  // the request, not the power
+  p.control(60);
+  TEST_ASSERT_EQUAL(60, p.state());  // the power % itself
   TEST_ASSERT_EQUAL(60, sent.back());
+  p.control(20);  // below min: held at min
+  TEST_ASSERT_EQUAL(50, p.state());
+  TEST_ASSERT_EQUAL(50, sent.back());
   p.brake();
   TEST_ASSERT_EQUAL(Port::kBrake, sent.back());
   TEST_ASSERT_EQUAL(0, p.state());
@@ -56,7 +59,7 @@ void test_motor_battery_scaling_and_refresh() {
   // the power map reported to the coordinator (HubState power_lo/hi)
   TEST_ASSERT_EQUAL(13, p.power_lo());
   TEST_ASSERT_EQUAL(90, p.power_hi());
-  TEST_ASSERT_EQUAL(sent.back(), trainlink::power_for(p.state(), p.power_lo(), p.power_hi()));
+  TEST_ASSERT_EQUAL(70, p.state());  // the setting, before scaling
 }
 
 void test_light_on_while_moving_and_override() {
@@ -89,7 +92,7 @@ void test_preview_and_limits() {
   p.preview_power(15);
   TEST_ASSERT_EQUAL(-15, last);  // the request's direction
   p.end_preview();
-  TEST_ASSERT_EQUAL(-26, last);  // back to the mapped request (15..70)
+  TEST_ASSERT_EQUAL(-20, last);  // back to the request (within 15..70)
   TEST_ASSERT_FALSE(p.set_power_limits(15, 70));
   p.control(0);
   p.preview_power(70);
@@ -155,10 +158,43 @@ struct Rig {
   int last(int h, int port = 0) { return pw[h][port].empty() ? -999 : pw[h][port].back(); }
 };
 
+void test_knob_steps_over_min_max() {
+  Rig r;
+  r.p.hub(1).a.configure(false, 50, 70);  // Duplo: needs 50 % to move
+  r.connect(1);
+  r.turn(1, 2);
+  TEST_ASSERT_EQUAL(0, r.p.hub(1).a.state());  // dead zone
+  r.turn(1, 1);
+  TEST_ASSERT_EQUAL(50, r.p.hub(1).a.state());  // first step: min
+  TEST_ASSERT_EQUAL(50, r.last(1));
+  r.turn(1, 10);
+  TEST_ASSERT_EQUAL(70, r.p.hub(1).a.state());  // up to max, no further
+  r.turn(1, -1);
+  TEST_ASSERT_EQUAL(65, r.p.hub(1).a.state());  // the zero did not move
+  r.turn(1, -3);
+  TEST_ASSERT_EQUAL(50, r.p.hub(1).a.state());
+  r.turn(1, -1);
+  TEST_ASSERT_EQUAL(0, r.p.hub(1).a.state());
+  r.turn(1, -5);
+  TEST_ASSERT_EQUAL(-50, r.p.hub(1).a.state());  // backwards the same
+  // min raised while running: the speed is held within, the knob goes on from there
+  r.turn(1, 6);  // back to +50
+  r.turn(1, 1);  // 55
+  TEST_ASSERT_EQUAL(55, r.p.hub(1).a.state());
+  trainlink::Limits l;
+  l.hub = 1;
+  l.min_power = 60;
+  l.max_power = 70;
+  r.p.limits_cmd(l);
+  TEST_ASSERT_EQUAL(60, r.p.hub(1).a.state());
+  r.turn(1, 1);
+  TEST_ASSERT_EQUAL(65, r.p.hub(1).a.state());
+}
+
 void test_knob_drives_its_hub_and_click_brakes() {
   Rig r;
   r.connect(2);
-  r.turn(2, 4);  // 2 dead + 2 steps = 10
+  r.turn(2, 3);  // 2 dead, then min power
   TEST_ASSERT_EQUAL(10, r.p.hub(2).a.state());
   TEST_ASSERT_EQUAL(100, r.last(2, 1));  // headlight on
   r.press(2, 100);  // click
@@ -171,7 +207,7 @@ void test_knob_drives_its_hub_and_click_brakes() {
 void test_hub5_replaces_hub1_on_knob1() {
   Rig r;
   r.connect(5);
-  r.turn(1, 4);
+  r.turn(1, 3);
   TEST_ASSERT_EQUAL(10, r.p.hub(5).a.state());
   TEST_ASSERT_EQUAL(0, r.p.hub(1).a.state());
 }
@@ -180,7 +216,7 @@ void test_long_presses_couple_and_stop_all() {
   Rig r;
   r.connect(2);
   r.connect(3);
-  r.turn(2, 6);  // 20
+  r.turn(2, 5);  // 10, 15, 20
   r.p.knob_button(1, true, r.t);
   r.run(3100);
   TEST_ASSERT_TRUE(r.p.coupled());
@@ -199,7 +235,7 @@ void test_long_presses_couple_and_stop_all() {
 void test_knob_4_held_starts_ota() {
   Rig r;
   r.connect(4);
-  r.turn(4, 6);  // 20
+  r.turn(4, 5);  // 20
   int ota = 0;
   r.p.ota = [&] { ota++; };
   r.p.knob_button(4, true, r.t);
@@ -332,7 +368,7 @@ void test_hub1_stall_stops_it() {
   Rig r;
   r.p.set_stall_check(true);
   r.connect(1);
-  r.turn(1, 6);
+  r.turn(1, 5);
   TEST_ASSERT_EQUAL(20, r.p.hub(1).a.state());
   r.p.hub1_speed(12, r.t);
   r.run(100);
@@ -444,14 +480,14 @@ void test_power_mode_from_coordinator() {
   TEST_ASSERT_EQUAL(37, st.hubs[1].power);
   TEST_ASSERT_EQUAL(10, st.hubs[1].min_power);
   TEST_ASSERT_EQUAL(70, st.hubs[1].max_power);
-  // the request 37 % power stands for on the map 13..90 (battery-scaled)
+  // the setting 37 % power stands for at 7 V (battery scaling undone)
   const int req = r.p.hub(2).a.state();
-  TEST_ASSERT_INT_WITHIN(1, 32, req);
+  TEST_ASSERT_EQUAL(29, req);
   r.turn(2, 1);  // the knob takes over, one step on
   TEST_ASSERT_FALSE(r.p.hub(2).autod);
   const int now_req = r.p.hub(2).a.state();  // on, to the knob's next 5 % step
-  TEST_ASSERT_TRUE(now_req > req && now_req <= req + 5);
-  TEST_ASSERT_EQUAL(trainlink::power_for(now_req, 13, 90), r.last(2));
+  TEST_ASSERT_EQUAL(35, now_req);
+  TEST_ASSERT_EQUAL(45, r.last(2));  // 35 % of 9 V at 7 V
   // POWER 0 stops (coasting, as a 0 request)
   Rig q;
   q.connect(3);
@@ -496,6 +532,7 @@ int main() {
   RUN_TEST(test_preview_and_limits);
   RUN_TEST(test_knob_absolute_with_dead_zone);
   RUN_TEST(test_knob_drives_its_hub_and_click_brakes);
+  RUN_TEST(test_knob_steps_over_min_max);
   RUN_TEST(test_hub5_replaces_hub1_on_knob1);
   RUN_TEST(test_long_presses_couple_and_stop_all);
   RUN_TEST(test_knob_4_held_starts_ota);

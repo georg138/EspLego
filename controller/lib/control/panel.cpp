@@ -107,10 +107,16 @@ void Panel::knob_turn(int k, int dir, uint32_t now) {
     adjust_held(held_knob_, k, dir);
   } else {
     const int h = active_hub(k);
+    Knob& kn = knobs_[k - 1];
+    // The knob steps over the motor's min..max power; new limits: the knob's
+    // position means the current speed again.
+    const Port& a = hub(h).a;
+    if (!a.is_light() && kn.set_range(a.min_power(), a.max_power()))
+      kn.sync(coupled_ ? ref_speed_ : hub(h).req);
     // The coordinator drove this hub: the knob continues from its speed.
-    if (!coupled_ && hub(h).autod) knobs_[k - 1].sync(hub(h).a.state());
+    if (!coupled_ && hub(h).autod) kn.sync(hub(h).a.state());
     int v;
-    if (knobs_[k - 1].turn(dir, &v)) {
+    if (kn.turn(dir, &v)) {
       ref_speed_ = v;
       if (coupled_) apply_all(v);
       else drive(h, v);

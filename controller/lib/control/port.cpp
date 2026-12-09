@@ -1,7 +1,5 @@
 #include "port.h"
 
-#include "trainlink.h"
-
 #include <algorithm>
 #include <cstdlib>
 
@@ -24,8 +22,17 @@ void Port::apply_light() {
   out(int8_t(p));
 }
 
-int8_t Port::mapped(int32_t r) const {
-  return int8_t(trainlink::power_for(int(r), power_lo(), power_hi()));
+int32_t Port::effective(int32_t v) const {
+  if (v == 0 || light_) return v;
+  const int lo = std::min(min_, max_), mag = std::max<int>(lo, std::min<int>(max_, std::abs(int(v))));
+  return v < 0 ? -mag : mag;
+}
+
+int8_t Port::mapped(int32_t v) const {
+  const int32_t e = effective(v);
+  if (e == 0) return 0;
+  const int32_t p = std::min<int32_t>(100, scaled(uint8_t(std::abs(int(e)))));
+  return int8_t(e < 0 ? -p : p);
 }
 
 int Port::power_lo() const { return light_ ? 0 : int(scaled(min_)); }
@@ -40,7 +47,7 @@ void Port::control(int32_t r) {
   }
   previewing_ = false;
   raw_ = false;
-  state_ = r;
+  state_ = effective(r);
   out(mapped(r));
 }
 
@@ -50,11 +57,17 @@ void Port::control_power(int32_t p) {
     control(p);
     return;
   }
-  // the request it stands for: the inverse of the map
-  const int lo = power_lo(), hi = power_hi(), mag = std::abs(int(p));
+  // the setting it stands for (the battery scaling undone), within min..max
+  const int mag = std::abs(int(p));
   int r = 0;
-  if (mag > 0)
-    r = hi > lo ? std::max(1, std::min(100, 1 + ((mag - lo) * 99 + (hi - lo) / 2) / (hi - lo))) : 1;
+  if (mag > 0) {
+    r = max_;
+    for (int v = std::min(min_, max_); v <= max_; v++)
+      if (scaled(uint8_t(v)) >= mag) {
+        r = v;
+        break;
+      }
+  }
   request_ = state_ = p < 0 ? -r : r;
   previewing_ = false;
   raw_ = true;
@@ -83,6 +96,7 @@ void Port::reset() {
 
 void Port::refresh() {
   if (light_ || previewing_ || raw_ || request_ == 0) return;
+  state_ = effective(request_);
   const int8_t p = mapped(request_);
   if (p != last_power_) out(p);
 }
