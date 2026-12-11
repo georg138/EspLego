@@ -1,0 +1,33 @@
+# Build context: the repo root (the native library needs train-tracker/lib/tracking):
+#   podman build -f webui/Containerfile -t esplego-webui .
+# .NET 11 is GA (11.0.x); the plain 11.0 tags follow it.
+
+# 1. libesplego_tracking.so, on the same Ubuntu as the runtime image (glibc matches)
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS native
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ cmake make \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY train-tracker/lib/tracking train-tracker/lib/tracking
+COPY webui/native webui/native
+RUN cmake -S webui/native -B /out -DCMAKE_BUILD_TYPE=Release \
+ && cmake --build /out --target esplego_tracking -j"$(nproc)"
+
+# 2. the app
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+WORKDIR /src
+COPY webui/global.json webui/EspLego.WebUi.csproj webui/
+RUN dotnet restore webui/EspLego.WebUi.csproj
+COPY webui webui
+RUN dotnet publish webui/EspLego.WebUi.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false
+
+# 3. runtime: the .so sits next to the app, where P/Invoke probing finds it
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
+WORKDIR /app
+ENV ASPNETCORE_URLS=http://+:8080 \
+    Data__Dir=/data
+EXPOSE 8080
+VOLUME ["/data"]
+COPY --from=build /app/publish ./
+COPY --from=native /out/libesplego_tracking.so ./
+ENTRYPOINT ["dotnet", "EspLego.WebUi.dll"]

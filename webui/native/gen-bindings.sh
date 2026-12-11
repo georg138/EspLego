@@ -12,5 +12,9 @@ mkdir -p ../src/Native/Generated
 "$DOTNET" tool restore >/dev/null
 # stdint.h comes from the system: the SDK on macOS, /usr/include on Linux
 EXTRA=()
-if [ "$(uname)" = Darwin ]; then EXTRA=(--additional "-isysroot$(xcrun --show-sdk-path)"); fi
+if [ "$(uname)" = Darwin ]; then
+  EXTRA=(--additional "-isysroot$(xcrun --show-sdk-path)")
+else
+  EXTRA=(--additional "-isystem/usr/include" --additional "-isystem/usr/include/$(gcc -dumpmachine 2>/dev/null || echo x86_64-linux-gnu)")
+fi
 "$DOTNET" tool run ClangSharpPInvokeGenerator -- @clangsharp.rsp "${EXTRA[@]}"

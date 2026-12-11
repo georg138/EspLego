@@ -1,0 +1,83 @@
+name: webui
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "webui/**"
+      - "train-tracker/lib/tracking/**"
+      - ".config/dotnet-tools.json"
+      - ".github/workflows/webui-image.yml"
+  pull_request:
+    paths:
+      - "webui/**"
+      - "train-tracker/lib/tracking/**"
+      - ".config/dotnet-tools.json"
+      - ".github/workflows/webui-image.yml"
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/esplego-webui
+
+jobs:
+  test:
+    name: Native library, bindings, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Build the native library
+        run: |
+          cmake -S webui/native -B webui/native/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build webui/native/build -j"$(nproc)"
+
+      # the generated C# must match esplego_c.h: regenerate and fail on any diff
+      - name: Bindings are up to date
+        run: |
+          webui/native/gen-bindings.sh
+          git diff --exit-code -- webui/src/Native/Generated
+
+      - name: .NET tests
+        run: dotnet test webui/tests/EspLego.WebUi.Tests
+
+  image:
+    name: Build and push the container image
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: webui/Containerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
