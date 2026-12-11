@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EspLego trains</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>EspLego trains</h1>
+  <nav id="tabs">
+    <button data-tab="live" class="on">Live</button>
+    <button data-tab="map">Map</button>
+    <button data-tab="runs">Recordings</button>
+  </nav>
+  <span id="conn" class="pill off">connecting</span>
+</header>
+
+<main>
+  <!-- LIVE: the map with the train, and the AUTO / MAP controls -->
+  <section id="tab-live">
+    <div class="split">
+      <div class="mapbox"><svg id="livemap" class="map" preserveAspectRatio="xMidYMid meet"></svg>
+        <div id="mapnote" class="note"></div></div>
+      <div class="panel">
+        <div id="status" class="kv"></div>
+        <h3>Drive</h3>
+        <div class="row">
+          <button id="b-auto">AUTO</button>
+          <button id="b-stop" class="danger">STOP</button>
+          <button id="b-hub">Hub</button>
+        </div>
+        <div class="row">cruise <button data-cmd="cruise-" >-5</button><b id="v-cruise"></b><button data-cmd="cruise+">+5</button>
+          &nbsp; target <button data-cmd="target-">-5</button><b id="v-target"></b><button data-cmd="target+">+5</button></div>
+        <div class="row">min <button data-cmd="min-">-5</button><b id="v-min"></b><button data-cmd="min+">+5</button>
+          &nbsp; max <button data-cmd="max-">-5</button><b id="v-max"></b><button data-cmd="max+">+5</button></div>
+        <div class="row"><button id="b-cal">CAL</button><button id="b-forget">forget model</button></div>
+        <h3>Stops</h3>
+        <div class="row">
+          <label><input type="checkbox" id="r-station"> station</label>
+          <label><input type="checkbox" id="r-split"> before switch (points)</label>
+          <label><input type="checkbox" id="r-trail"> before switch (exit)</label>
+        </div>
+        <div class="row">wait station <button data-cmd="ws-">-5</button><b id="v-ws"></b>s<button data-cmd="ws+">+5</button>
+          &nbsp; switch <button data-cmd="wsw-">-1</button><b id="v-wsw"></b>s<button data-cmd="wsw+">+1</button>
+          &nbsp; gap <button data-cmd="gap-">-5</button><b id="v-gap"></b>cm<button data-cmd="gap+">+5</button></div>
+        <h3>Device</h3>
+        <div class="row"><button id="b-rec">REC</button><button id="b-lap">lap mark</button></div>
+        <div id="cmdmsg" class="note"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAP: layout editing and snapshots -->
+  <section id="tab-map" hidden>
+    <div class="split">
+      <div class="mapbox"><svg id="editmap" class="map" preserveAspectRatio="xMidYMid meet"></svg>
+        <div id="editnote" class="note"></div></div>
+      <div class="panel">
+        <h3>The device's map</h3>
+        <div class="row">
+          <button id="m-freeze">Freeze</button>
+          <button id="m-station">Set station: click the map</button>
+          <button id="m-nostation">Clear station</button>
+          <button id="m-clear" class="danger">Clear map</button>
+        </div>
+        <p class="note">Freeze fixes the map and lets the train be found on it. The station is snapped to the nearest track.</p>
+        <h3>Saved layouts</h3>
+        <div class="row"><input id="snapname" placeholder="name" size="14"><button id="snap-save">Save the device's map</button></div>
+        <div class="row"><label>Upload a map <input type="file" id="snap-file" accept=".txt"></label></div>
+        <table id="snaps"></table>
+        <div id="snapmsg" class="note"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RECORDINGS: kept off the device, replayed through the tracking code -->
+  <section id="tab-runs" hidden>
+    <div class="row"><button id="runs-sync">Sync now</button>
+      <label>replay from <select id="replay-layout"><option value="run">the run's own map</option><option value="none">an empty map</option></select></label>
+      <span id="runs-note" class="note"></span></div>
+    <table id="runs"></table>
+    <div id="replay" hidden>
+      <h3 id="replay-title"></h3>
+      <div class="split">
+        <div class="mapbox"><svg id="replaymap" class="map" preserveAspectRatio="xMidYMid meet"></svg></div>
+        <div class="panel">
+          <div class="row"><button id="rp-play">Play</button>
+            <select id="rp-speed"><option>1</option><option selected>4</option><option>16</option></select>x
+            <b id="rp-time"></b></div>
+          <input type="range" id="rp-slider" min="0" max="0" value="0" step="1" style="width:100%">
+          <svg id="charts" class="chart" preserveAspectRatio="none"></svg>
+          <div id="rp-now" class="kv"></div>
+        </div>
+      </div>
+      <h3>Curves found</h3>
+      <table id="curves"></table>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
