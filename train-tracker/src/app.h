@@ -1,4 +1,6 @@
 #pragma once
+#include <string>
+
 #include "pipeline.h"
 #include "settings.h"
 
@@ -20,3 +22,6 @@ void app_replay_start(const char* name);
 void app_replay_stop();        // back to live, clears the pipeline
 void app_reset_tracking();     // clear heading/segments/laps, keep settings
 void app_settings_changed();   // apply + persist g_settings
+void app_rec_start();          // REC: the calibration goes in the file's header
+// Replaces the map with a saved layout (text) and saves it; live only.
+void app_load_layout(const std::string& text);

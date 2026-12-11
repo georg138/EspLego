@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "api.h"
 #include "app.h"
 #include "drive.h"
 #include "imu_task.h"
@@ -50,6 +51,25 @@ void app_settings_changed() {
 
 // RESET: forget the layout too (save_layout() then saves an empty one).
 void app_reset_tracking() { g_pipe.reset(); }
+
+// The calibration at REC time, so a replay of a run that starts moving at
+// once still has one.
+void app_rec_start() {
+  if (g_replay.loaded || !sdlog::present() || sdlog::recording()) return;
+  char cal[128] = "";
+  if (g_pipe.yaw.calibrated()) {
+    const float* b = g_pipe.yaw.bias();
+    const float* u = g_pipe.yaw.up();
+    snprintf(cal, sizeof cal, "#cal,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f", b[0], b[1], b[2], u[0], u[1], u[2]);
+  }
+  sdlog::start_recording(cal);
+}
+
+void app_load_layout(const std::string& text) {
+  if (g_replay.loaded || !g_pipe.load_layout(text)) return;
+  // load_layout() leaves layout_version alone: save_layout() would not notice
+  g_saved_layout = g_pipe.layout_version() - 1;
+}
 
 void app_replay_start(const char* name) {
   if (!sdlog::replay_open(name)) return;
@@ -117,6 +137,7 @@ void setup() {
   if (!imu::begin()) ui::show_error("IMU not found");
   net::begin();
   drive::begin();
+  api::begin();
   // 5 V on the Grove ports (RFID2, servo) on battery; AW9523/AXP2101 are on
   // the internal I2C bus the IMU task is already using.
   imu::i2c_lock();
@@ -146,6 +167,8 @@ void loop() {
   save_layout();
   net::loop();
   drive::loop();
+  api::drain();
+  api::publish();
   ui::update();
   delay(1);
 }

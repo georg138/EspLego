@@ -2,6 +2,7 @@
 
 #include <M5Unified.h>
 #include <SD.h>
+#include <ESPmDNS.h>
 #include <WebServer.h>
 
 #include <algorithm>
@@ -11,7 +12,12 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "api.h"
 #include "sdlog.h"
+
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
 
 namespace web {
 namespace {
@@ -174,6 +180,70 @@ void handle_layout() {
   g_srv->send(200, "text/plain", t.c_str());
 }
 
+// --- the web UI's API (api.cpp): reads are open on the LAN, writes need the token ---
+
+constexpr size_t kMaxBody = 65536;  // a saved layout is a few KB
+
+void send_json(const std::string& j) {
+  g_srv->sendHeader("Cache-Control", "no-store");
+  g_srv->send(200, "application/json", j.c_str());
+}
+
+void handle_api_state() {
+  Busy b;
+  std::string j;
+  if (!api::state(&j)) { g_srv->send(503, "text/plain", "starting\n"); return; }
+  send_json(j);
+}
+
+void handle_api_geometry() {
+  Busy b;
+  std::string j;
+  if (!api::geometry(&j)) { g_srv->send(503, "text/plain", "starting\n"); return; }
+  send_json(j);
+}
+
+// 0: ok, else the HTTP status to answer.
+int check_token() {
+#ifdef API_TOKEN
+  const String t = g_srv->header("X-Token");
+  const char* want = API_TOKEN;
+  const size_t n = strlen(want);
+  unsigned diff = t.length() ^ n;  // compared without stopping at the first difference
+  for (size_t i = 0; i < n; i++) diff |= unsigned(i < t.length() ? t[i] : 0) ^ unsigned(want[i]);
+  return diff ? 401 : 0;
+#else
+  return 403;  // no API_TOKEN in secrets.h: writes are off
+#endif
+}
+
+void queue_command(const std::string& line) {
+  const int bad = check_token();
+  if (bad) { g_srv->send(bad, "text/plain", bad == 401 ? "bad token\n" : "no token configured\n"); return; }
+  auto* c = new tracking::Command();
+  if (!tracking::parse_command(line, c)) {
+    delete c;
+    g_srv->send(400, "text/plain", "bad command\n");
+    return;
+  }
+  if (!api::submit(c)) { g_srv->send(503, "text/plain", "busy\n"); return; }
+  g_srv->send(202, "text/plain", "queued\n");
+}
+
+void handle_api_cmd() {
+  Busy b;
+  // curl -d defaults to a form content type, which WebServer parses into
+  // arguments instead of "plain": send Content-Type: text/plain (or ?c=...)
+  queue_command(g_srv->hasArg("plain") ? g_srv->arg("plain").c_str() : g_srv->arg("c").c_str());
+}
+
+void handle_layout_put() {
+  Busy b;
+  const String body = g_srv->arg("plain");
+  if (body.length() > kMaxBody) { g_srv->send(413, "text/plain", "too large\n"); return; }
+  queue_command(std::string("layout load ") + body.c_str());
+}
+
 void task(void*) {
   for (;;) {
     g_srv->handleClient();
@@ -190,11 +260,18 @@ void begin() {
   g_srv->on("/list.txt", HTTP_GET, handle_list);
   g_srv->on("/layout.txt", HTTP_GET, handle_layout);
   g_srv->on("/delete", HTTP_POST, handle_delete);
+  g_srv->on("/api/state", HTTP_GET, handle_api_state);
+  g_srv->on("/api/geometry", HTTP_GET, handle_api_geometry);
+  g_srv->on("/api/cmd", HTTP_POST, handle_api_cmd);
+  g_srv->on("/layout.txt", HTTP_PUT, handle_layout_put);
+  const char* headers[] = {"X-Token"};
+  g_srv->collectHeaders(headers, 1);
   g_srv->onNotFound([] {
     if (g_srv->method() == HTTP_GET) handle_file();
     else g_srv->send(404, "text/plain", "not found\n");
   });
   g_srv->begin();
+  MDNS.addService("http", "tcp", 80);  // the OTA's MDNS.begin() is already up
   xTaskCreatePinnedToCore(task, "web", 8192, nullptr, 1, nullptr, 0);
 }
 

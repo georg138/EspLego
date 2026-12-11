@@ -1,0 +1,31 @@
+#pragma once
+#include <string>
+
+namespace tracking {
+
+// One line of the web API's POST /api/cmd, parsed (the firmware runs it on
+// its main loop; see src/api.cpp). Syntax, one command per line:
+//   auto on|off          target N         stop            cruise N
+//   hub N                limits LO HI     cal start|stop  model forget
+//   rule station|split|trail on|off
+//   wait station|switch SECONDS           gap CM
+//   map clear            map freeze on|off
+//   station X Y          station clear    (layout frame, cm)
+//   rec start|stop       lapmark
+//   layout load <text>   (the saved-layout text follows on the same line or
+//                         after a newline)
+struct Command {
+  enum Type {
+    NONE, AUTO, TARGET, STOP, CRUISE, HUB, LIMITS, CAL, MODEL_FORGET, RULE, WAIT, GAP,
+    MAP_CLEAR, MAP_FREEZE, STATION_SET, STATION_CLEAR, REC, LAPMARK, LAYOUT_LOAD,
+  };
+  Type type = NONE;
+  int a = 0, b = 0;      // numbers / on-off (1/0); RULE: 0 station 1 split 2 trail; WAIT: 0 station 1 switch
+  float x = 0, y = 0;    // STATION_SET
+  std::string text;      // LAYOUT_LOAD
+};
+
+// False (cmd untouched except type NONE) for anything not understood or out of range.
+bool parse_command(const std::string& line, Command* cmd);
+
+}  // namespace tracking

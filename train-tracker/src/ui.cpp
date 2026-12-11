@@ -1137,17 +1137,8 @@ void touch(int x, int y) {
       if (REC_BTN.in(x, y)) {
         if (sdlog::recording()) {
           sdlog::stop_recording();
-        } else if (!g_replay.loaded && sdlog::present()) {
-          // the calibration at REC time, so a replay of a run that starts
-          // moving at once still has one
-          char cal[128] = "";
-          if (g_pipe.yaw.calibrated()) {
-            const float* b = g_pipe.yaw.bias();
-            const float* u = g_pipe.yaw.up();
-            snprintf(cal, sizeof cal, "#cal,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f", b[0], b[1], b[2], u[0], u[1],
-                     u[2]);
-          }
-          sdlog::start_recording(cal);
+        } else {
+          app_rec_start();
         }
       } else if (FILE_PREV.in(x, y) && sel_file > 0) --sel_file;
       else if (FILE_NEXT.in(x, y) && sel_file < sdlog::file_count() - 1) ++sel_file;
