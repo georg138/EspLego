@@ -10,6 +10,7 @@
 #include "api_json.h"
 #include "pipeline.h"
 #include "replay_csv.h"
+#include "run_summary.h"
 
 using namespace tracking;
 
@@ -86,8 +87,8 @@ static std::string data_path(const char* name) {
   return path.substr(0, path.find_last_of('/')) + "/../data/" + name;
 }
 
-static std::string read_file(const char* name) {
-  FILE* f = fopen(data_path(name).c_str(), "r");
+static std::string read_path(const std::string& path) {
+  FILE* f = fopen(path.c_str(), "r");
   TEST_ASSERT_NOT_NULL(f);
   std::string t;
   char b[4096];
@@ -96,6 +97,8 @@ static std::string read_file(const char* name) {
   fclose(f);
   return t;
 }
+
+static std::string read_file(const char* name) { return read_path(data_path(name)); }
 
 void test_cmd_parse() {
   Command c;
@@ -215,6 +218,30 @@ void test_replay_state_json() {
   (void)stamp0;
 }
 
+// The web UI's tests compare the same replays (through the C ABI) against
+// these golden files; the firmware's library has to agree with them too.
+static std::string replay_summary(const char* layout) {
+  Pipeline p;
+  if (layout) TEST_ASSERT_TRUE(p.load_layout(read_file(layout)));
+  std::vector<Segment> curves;
+  uint32_t seen = p.segment_count();
+  TEST_ASSERT_TRUE(replay_csv_file(p, data_path("run_033.csv").c_str(),
+                                   [&](const Pipeline& q, const Sample&) { collect_curves(q, &seen, &curves); }));
+  return run_summary(curves, p);
+}
+
+static std::string golden(const char* name) {
+  std::string path = __FILE__;
+  path = path.substr(0, path.find_last_of('/')) + "/../../../webui/tests/golden/" + name;
+  return read_path(path);
+}
+
+void test_replay_matches_golden() {
+  TEST_ASSERT_EQUAL_STRING(golden("run_033.txt").c_str(), replay_summary(nullptr).c_str());
+  TEST_ASSERT_EQUAL_STRING(golden("run_033.on_wrong_switches.txt").c_str(),
+                           replay_summary("layout_wrong_switches.txt").c_str());
+}
+
 void test_geometry_stamp() {
   Pipeline p;
   const uint32_t a = geometry_stamp(p);
@@ -235,5 +262,6 @@ int main() {
   RUN_TEST(test_geometry_wrong_switches);
   RUN_TEST(test_replay_state_json);
   RUN_TEST(test_geometry_stamp);
+  RUN_TEST(test_replay_matches_golden);
   return UNITY_END();
 }
