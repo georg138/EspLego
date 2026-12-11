@@ -12,6 +12,7 @@
 #include "lap_finder.h"
 #include "lap_stats.h"
 #include "pipeline.h"
+#include "replay_csv.h"
 #include "segmenter.h"
 #include "sim.h"
 #include "spsc_ring.h"
@@ -351,75 +352,18 @@ static void replay_into(Pipeline& p, const char* name, std::vector<Segment>* cur
                         const std::function<void(const Pipeline&)>& each) {
   std::string path = __FILE__;
   path = path.substr(0, path.find_last_of('/')) + "/../data/" + name;
-  FILE* f = fopen(path.c_str(), "r");
-  TEST_ASSERT_NOT_NULL_MESSAGE(f, path.c_str());
-  std::vector<Sample> all;
-  struct Drv {
-    int64_t t_us;
-    bool known;
-    int pct;
-    float level;
-  };
-  std::vector<Drv> drv;  // "#drv,<t>,<known>,<pct>[,<level>]": the speed setting (sdlog::push_drive)
-  float cal[6];
-  bool have_cal = false;
-  char line[256];
-  while (fgets(line, sizeof line, f)) {
-    long long dt_us = 0;
-    int known = 0, pct = 0;
-    if (strncmp(line, "#drv,", 5) == 0) {
-      float level = -1;
-      if (sscanf(line + 5, "%lld,%d,%d,%f", &dt_us, &known, &pct, &level) >= 3)
-        drv.push_back({dt_us + 1500000, known != 0, pct, level});
-      continue;
-    }
-    if (strncmp(line, "#cal,", 5) == 0) {
-      have_cal = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &cal[0], &cal[1], &cal[2], &cal[3],
-                        &cal[4], &cal[5]) == 6;
-      continue;
-    }
-    Sample s;
-    long long t;
-    if (sscanf(line, "%lld,%f,%f,%f,%f,%f,%f", &t, &s.gx, &s.gy, &s.gz, &s.ax, &s.ay, &s.az) != 7)
-      continue;
-    s.t_us = t + 1500000;
-    all.push_back(s);
-  }
-  fclose(f);
-  if (have_cal) {
-    p.yaw.set_calibration(cal, cal + 3);
-  } else {
-    Sample m{};
-    int n = 0;
-    for (const auto& s : all)
-      if (s.t_us > all.back().t_us - 1000000) {
-        m.gx += s.gx; m.gy += s.gy; m.gz += s.gz;
-        m.ax += s.ax; m.ay += s.ay; m.az += s.az;
-        ++n;
-      }
-    m.gx /= n; m.gy /= n; m.gz /= n; m.ax /= n; m.ay /= n; m.az /= n;
-    for (int64_t t = 0; t < 1500000; t += 5000) {
-      Sample s = m;
-      s.t_us = t;
-      p.feed(s);
-    }
-  }
-  TEST_ASSERT_TRUE(p.yaw.calibrated());
   // collect as they come: segments() only keeps the most recent ones
-  std::vector<Segment>& out = *curves;
   uint32_t seen = p.segment_count();
-  size_t di = 0;
-  for (const auto& s : all) {
-    for (; di < drv.size() && drv[di].t_us <= s.t_us; di++) p.set_drive(drv[di].known, drv[di].pct, drv[di].level);
-    p.feed(s);
-    const auto& segs = p.segments();
-    for (uint32_t k = p.segment_count() - seen; k > 0; k--) {
+  const bool ok = replay_csv_file(p, path.c_str(), [&](const Pipeline& q, const Sample&) {
+    const auto& segs = q.segments();
+    for (uint32_t k = q.segment_count() - seen; k > 0; k--) {
       const auto& g = segs[segs.size() - k];
-      if (g.type != SegType::STRAIGHT) out.push_back(g);
+      if (g.type != SegType::STRAIGHT) curves->push_back(g);
     }
-    seen = p.segment_count();
-    if (each) each(p);
-  }
+    seen = q.segment_count();
+    if (each) each(q);
+  });
+  TEST_ASSERT_TRUE_MESSAGE(ok, path.c_str());
 }
 
 // first_big: index of the first 180 deg R56 curve in the run (0..2)
@@ -1862,6 +1806,25 @@ void test_speed_follows_battery() {
   TEST_ASSERT_TRUE(by_pct.predict(100) > truth(level_at(100, low)) + 5);
 }
 
+void test_replay_csv_edges() {
+  Pipeline p;
+  TEST_ASSERT_FALSE(replay_csv_file(p, "/nonexistent/run.csv"));
+  FILE* f = tmpfile();
+  fputs("#drv,0,1,50\n", f);
+  rewind(f);
+  TEST_ASSERT_FALSE(replay_csv(p, f));  // no samples
+  fclose(f);
+  // a "#cal" line stands in for the parked second; steps see every sample
+  f = tmpfile();
+  fputs("#cal,0,0,0,0,0,1\n", f);
+  for (int i = 0; i < 10; i++) fprintf(f, "%d,0,0,0,0,0,1\n", i * 5000);
+  rewind(f);
+  int n = 0;
+  TEST_ASSERT_TRUE(replay_csv(p, f, [&](const Pipeline&, const Sample&) { n++; }));
+  fclose(f);
+  TEST_ASSERT_EQUAL_INT(10, n);
+}
+
 void test_speed_model_fit() {
   // true v = 0.9 * pct - 6, noisy, at three settings
   SpeedModel m;
@@ -2028,5 +1991,6 @@ int main() {
   RUN_TEST(test_speed_follows_battery);
   RUN_TEST(test_auto_stops_at_switch_simulated);
   RUN_TEST(test_drive_speed_locates_stop);
+  RUN_TEST(test_replay_csv_edges);
   return UNITY_END();
 }
