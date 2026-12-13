@@ -1,26 +1,15 @@
 #include "replay_csv.h"
 
 #include <cstring>
-#include <vector>
 
 namespace tracking {
 
 namespace {
 constexpr int64_t kLeadUs = 1500000;  // the log starts 1.5 s into the pipeline's clock
-
-struct Drv {
-  int64_t t_us;
-  bool known;
-  int pct;
-  float level;
-};
 }  // namespace
 
-bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each) {
-  std::vector<Sample> all;
-  std::vector<Drv> drv;
-  float cal[6];
-  bool have_cal = false;
+bool read_csv(FILE* f, CsvRun* run) {
+  *run = CsvRun();
   char line[256];
   while (fgets(line, sizeof line, f)) {
     long long dt_us = 0;
@@ -28,12 +17,12 @@ bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each) {
     if (strncmp(line, "#drv,", 5) == 0) {
       float level = -1;
       if (sscanf(line + 5, "%lld,%d,%d,%f", &dt_us, &known, &pct, &level) >= 3)
-        drv.push_back({dt_us + kLeadUs, known != 0, pct, level});
+        run->drv.push_back({dt_us + kLeadUs, known != 0, pct, level});
       continue;
     }
     if (strncmp(line, "#cal,", 5) == 0) {
-      have_cal = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &cal[0], &cal[1], &cal[2], &cal[3],
-                        &cal[4], &cal[5]) == 6;
+      run->have_cal = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &run->cal[0], &run->cal[1],
+                             &run->cal[2], &run->cal[3], &run->cal[4], &run->cal[5]) == 6;
       continue;
     }
     Sample s;
@@ -41,11 +30,24 @@ bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each) {
     if (sscanf(line, "%lld,%f,%f,%f,%f,%f,%f", &t, &s.gx, &s.gy, &s.gz, &s.ax, &s.ay, &s.az) != 7)
       continue;
     s.t_us = t + kLeadUs;
-    all.push_back(s);
+    run->samples.push_back(s);
   }
+  return !run->samples.empty();
+}
+
+bool read_csv_file(const char* path, CsvRun* run) {
+  FILE* f = fopen(path, "r");
+  if (!f) return false;
+  const bool ok = read_csv(f, run);
+  fclose(f);
+  return ok;
+}
+
+bool calibrate_for_replay(Pipeline& p, const CsvRun& run) {
+  const auto& all = run.samples;
   if (all.empty()) return false;
-  if (have_cal) {
-    p.yaw.set_calibration(cal, cal + 3);
+  if (run.have_cal) {
+    p.yaw.set_calibration(run.cal, run.cal + 3);
   } else {
     Sample m{};
     int n = 0;
@@ -62,11 +64,20 @@ bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each) {
       p.feed(s);
     }
   }
-  if (!p.yaw.calibrated()) return false;
+  return p.yaw.calibrated();
+}
+
+void apply_drive(Pipeline& p, const CsvRun& run, size_t* di, int64_t t_us) {
+  for (; *di < run.drv.size() && run.drv[*di].t_us <= t_us; ++*di)
+    p.set_drive(run.drv[*di].known, run.drv[*di].pct, run.drv[*di].level);
+}
+
+bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each) {
+  CsvRun run;
+  if (!read_csv(f, &run) || !calibrate_for_replay(p, run)) return false;
   size_t di = 0;
-  for (const auto& s : all) {
-    for (; di < drv.size() && drv[di].t_us <= s.t_us; di++)
-      p.set_drive(drv[di].known, drv[di].pct, drv[di].level);
+  for (const auto& s : run.samples) {
+    apply_drive(p, run, &di, s.t_us);
     p.feed(s);
     if (each) each(p, s);
   }

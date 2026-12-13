@@ -196,7 +196,7 @@ void Pipeline::locate() {
 // "gyro <scale> <laps>" (the gyro scale learned so far: without it the
 // heading drifts ~0.2 deg/s on a fresh boot, enough to keep the locator
 // unsure for the first laps), then the layout.
-std::string Pipeline::save_layout() const {
+std::string Pipeline::save_layout(const std::string& extra) const {
   char b[64];
   snprintf(b, sizeof b, "gyro %.5f %d\nfrozen %d\n", yaw.scale(), scale_laps_, frozen_ ? 1 : 0);
   std::string out = b;
@@ -204,7 +204,7 @@ std::string Pipeline::save_layout() const {
     snprintf(b, sizeof b, "station %.1f %.1f\n", st_x_, st_y_);
     out += b;
   }
-  return out + layout.save();
+  return out + extra + layout.save();
 }
 
 void Pipeline::set_station(float x, float y) {
@@ -274,7 +274,7 @@ void Pipeline::set_frozen(bool f) {
   ++layout_version_;     // saved with it
 }
 
-bool Pipeline::load_layout(const std::string& text) {
+bool Pipeline::load_layout(const std::string& text, float* k2, int* laps2) {
   const char* p = text.c_str();
   float k = 0;
   int laps = 0, used = 0;
@@ -293,17 +293,46 @@ bool Pipeline::load_layout(const std::string& text) {
   used = 0;
   const bool have_st = sscanf(p, "station %f %f\n%n", &sx, &sy, &used) == 2 && used > 0;
   if (have_st) p += used;
+  float g2 = 0;
+  int l2 = 0;
+  used = 0;
+  if (sscanf(p, "gyro2 %f %d\n%n", &g2, &l2, &used) == 2 && used > 0) {
+    p += used;
+    if (k2 && laps2) {
+      *k2 = g2;
+      *laps2 = l2;
+    }
+  }
   if (!layout.load(p)) return false;
   station_ = have_st;
   st_x_ = sx;
   st_y_ = sy;
   frozen_ = have_fz && fz && layout.placed_count() > 0;
+  adopt_layout(layout.placed_count() > 0, frozen_);
+  return true;
+}
+
+void Pipeline::adopt_layout(bool loaded, bool frozen) {
   gloc.reset();
   gloc.set_graph(layout.graph());
+  ++graph_version_;
   fresh.reset();
-  layout_loaded_ = layout.placed_count() > 0;
+  layout_loaded_ = loaded;
+  frozen_ = frozen;
   unplaced_laps_ = 0;
-  return true;
+}
+
+void Pipeline::relink() {
+  gloc.set_graph(layout.graph());
+  fresh.recheck(gloc);
+  ++graph_version_;
+}
+
+void Pipeline::restore_scale(float k, int laps) {
+  if (k > 0.97f && k < 1.03f) {
+    yaw.set_scale(k);
+    scale_laps_ = laps;
+  }
 }
 
 Radius Pipeline::live_radius(bool* certain) const {
@@ -338,8 +367,7 @@ void Pipeline::place_by_trails() {
         ++layout_version_;
         unplaced_laps_ = 0;
         last_add_ = TrackLayout::ADDED;
-        gloc.set_graph(layout.graph());
-        fresh.recheck(gloc);
+        relink();
         return;  // the routes changed: once at a time
       }
     }
@@ -382,7 +410,7 @@ void Pipeline::clear_map() {
   closed_trails_ = 0;
 }
 
-void Pipeline::reset() {
+void Pipeline::reset(bool keep_layout) {
   yaw.reset();
   seg.reset();
   radius.reset();
@@ -390,7 +418,7 @@ void Pipeline::reset() {
   lapfind.reset();
   lapfind_laps_ = 0;
   map.clear();
-  layout.clear();
+  if (!keep_layout) layout.clear();
   gloc.reset();
   fresh.reset();
   ++layout_version_;
@@ -466,8 +494,7 @@ void Pipeline::feed(const Sample& s) {
           last_add_ = layout.add(map, lapfind.laps());
           unplaced_laps_ = last_add_ == TrackLayout::UNPLACED ? unplaced_laps_ + 1 : 0;
           ++layout_version_;
-          gloc.set_graph(layout.graph());
-          fresh.recheck(gloc);
+          relink();
           if (last_add_ == TrackLayout::UNPLACED) place_by_trails();
         }
       }

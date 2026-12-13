@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "car_sim.h"
+#include "fleet.h"
 #include "lap_finder.h"
 #include "lap_stats.h"
 #include "pipeline.h"
@@ -1929,6 +1930,183 @@ void test_drive_speed_locates_stop() {
   TEST_ASSERT_TRUE(without > with);
 }
 
+// ---------------- fleet ----------------
+
+struct FleetRun {
+  const char* file;
+  int train;
+  int64_t shift_us;  // added to its sample times (B starts later than A)
+};
+
+struct FleetProbe {
+  uint32_t t_s = 0;
+  int routes = 0, placed = 0;
+  bool sure[2] = {false, false};
+  uint32_t sure_samples[2] = {0, 0}, samples[2] = {0, 0};
+};
+
+// Feeds the runs interleaved by sample time, each to its train, as the CoreS3 would.
+static void fleet_replay(Fleet& f, const std::vector<FleetRun>& runs,
+                         const std::function<void(const Fleet&, int)>& each = nullptr) {
+  struct Src {
+    CsvRun run;
+    size_t i = 0, di = 0;
+    int train;
+    int64_t shift;
+  };
+  std::vector<Src> src(runs.size());
+  for (size_t k = 0; k < runs.size(); k++) {
+    std::string path = __FILE__;
+    path = path.substr(0, path.find_last_of('/')) + "/../data/" + runs[k].file;
+    TEST_ASSERT_TRUE_MESSAGE(read_csv_file(path.c_str(), &src[k].run), path.c_str());
+    TEST_ASSERT_TRUE(calibrate_for_replay(f.train(runs[k].train), src[k].run));
+    src[k].train = runs[k].train;
+    src[k].shift = runs[k].shift_us;
+  }
+  for (;;) {
+    int next = -1;
+    int64_t best = 0;
+    for (size_t k = 0; k < src.size(); k++) {
+      if (src[k].i >= src[k].run.samples.size()) continue;
+      const int64_t t = src[k].run.samples[src[k].i].t_us + src[k].shift;
+      if (next < 0 || t < best) {
+        next = int(k);
+        best = t;
+      }
+    }
+    if (next < 0) break;
+    Src& s = src[next];
+    Sample x = s.run.samples[s.i++];
+    apply_drive(f.train(s.train), s.run, &s.di, x.t_us);
+    x.t_us += s.shift;
+    f.feed(s.train, x);
+    if (each) each(f, s.train);
+  }
+}
+
+struct FleetOutcome {
+  int routes = 0, placed = 0;
+  uint32_t laps[2] = {0, 0}, segs[2] = {0, 0};
+  uint32_t samples[2] = {0, 0}, sure[2] = {0, 0}, late_samples[2] = {0, 0}, late_sure[2] = {0, 0};
+  double first_sure_s[2] = {0, 0};
+};
+
+// late_*: the samples from 3 s after the layout had min_placed placed routes.
+static FleetOutcome run_fleet(Fleet& f, const std::vector<FleetRun>& runs, int min_placed) {
+  FleetOutcome o;
+  double placed_at = 0;
+  f.train(0).set_drive(false, 0);
+  fleet_replay(f, runs, [&](const Fleet& q, int i) {
+    const Pipeline& p = q.train(i);
+    ++o.samples[i];
+    const double t = p.last_t_us() / 1e6 - 1.5;
+    if (p.gloc.sure() && o.first_sure_s[i] == 0) o.first_sure_s[i] = t;
+    o.sure[i] += p.gloc.sure();
+    if (!placed_at && q.layout().placed_count() >= min_placed) placed_at = t;
+    if (placed_at && t > placed_at + 3) {
+      ++o.late_samples[i];
+      o.late_sure[i] += p.gloc.sure();
+    }
+  });
+  o.routes = int(f.layout().routes().size());
+  o.placed = f.layout().placed_count();
+  for (int i = 0; i < 2; i++) {
+    o.laps[i] = f.train(i).lapfind.laps();
+    o.segs[i] = f.train(i).segment_count();
+  }
+  return o;
+}
+
+// What a train alone does with a run: laps, segments, when it first knows where it is.
+struct Alone {
+  uint32_t laps = 0, segs = 0;
+  double first_sure_s = 0;
+};
+static Alone run_alone(const char* name) {
+  Pipeline p;
+  std::vector<Segment> v;
+  Alone a;
+  replay_into(p, name, &v, [&](const Pipeline& q) {
+    if (q.gloc.sure() && a.first_sure_s == 0) a.first_sure_s = q.last_t_us() / 1e6 - 1.5;
+  });
+  a.laps = p.lapfind.laps();
+  a.segs = p.segment_count();
+  return a;
+}
+
+// Train A learns the figure 8 (run 22); train B drives run 33 (the upper loop with its
+// switches) 30 s later, on the layout A has by then: the layout is learned once, B knows where
+// it is at once, and neither train's own results change.
+void test_fleet_shared_layout_run_022_033() {
+  const Alone a = run_alone("run_022.csv"), b = run_alone("run_033.csv");
+  Fleet f;
+  const auto o = run_fleet(f, {{"run_022.csv", 0, 0}, {"run_033.csv", 1, 30000000}}, 3);
+  const double b_sure = o.first_sure_s[1] - 30;  // B's own start
+  printf("fleet 22+33: routes %d, B sure %.1f s after its start (alone %.1f s), late sure %u/%u %u/%u\n",
+         o.routes, b_sure, b.first_sure_s, o.late_sure[0], o.late_samples[0], o.late_sure[1],
+         o.late_samples[1]);
+  TEST_ASSERT_EQUAL_INT(3, o.routes);  // run 22's routes; B's lap was one of them
+  TEST_ASSERT_EQUAL_INT(3, o.placed);
+  TEST_ASSERT_EQUAL_UINT32(a.laps, o.laps[0]);
+  TEST_ASSERT_EQUAL_UINT32(a.segs, o.segs[0]);
+  TEST_ASSERT_EQUAL_UINT32(b.laps, o.laps[1]);
+  TEST_ASSERT_EQUAL_UINT32(b.segs, o.segs[1]);
+  TEST_ASSERT_TRUE(b_sure < 10.0);
+  TEST_ASSERT_TRUE(b_sure < b.first_sure_s - 5.0);
+  TEST_ASSERT_GREATER_THAN(o.late_samples[0] / 2, o.late_sure[0]);
+  TEST_ASSERT_GREATER_THAN(o.late_samples[1] / 2, o.late_sure[1]);
+}
+
+// A drives only the upper loop (run 33), B the lower one (run 27): the loops join in the shared
+// layout and A's locator gets the lower loop's track too.
+void test_fleet_layout_joined_by_two_trains() {
+  Fleet f;
+  const auto o = run_fleet(f, {{"run_033.csv", 0, 0}, {"run_027.csv", 1, 0}}, 2);
+  printf("fleet 33+27: routes %d placed %d, A graph switches %d\n", o.routes, o.placed,
+         int(f.layout().graph().switches().size()));
+  TEST_ASSERT_EQUAL_INT(2, o.routes);
+  TEST_ASSERT_EQUAL_INT(2, o.placed);
+  check_figure8_graph(f.layout().graph());
+  // both trains' hypotheses run on the joined graph: the lower loop (A never drove it) is there
+  TEST_ASSERT_TRUE(f.train(0).gloc.valid());
+  TEST_ASSERT_TRUE(f.train(1).gloc.valid());
+  printf("late %u/%u %u/%u\n", o.late_sure[0], o.late_samples[0], o.late_sure[1], o.late_samples[1]);
+  TEST_ASSERT_GREATER_THAN(o.late_samples[0] / 2, o.late_sure[0]);
+  TEST_ASSERT_GREATER_THAN(o.late_samples[1] / 2, o.late_sure[1]);
+}
+
+void test_fleet_save_load_reset() {
+  Fleet f;
+  run_fleet(f, {{"run_022.csv", 0, 0}, {"run_033.csv", 1, 30000000}}, 3);
+  const std::string text = f.save_layout();
+  TEST_ASSERT_EQUAL_INT(1, count_of(text, "gyro2 "));
+  // train 0's part is the plain Pipeline text: without the gyro2 line they are identical
+  std::string plain = text;
+  const size_t g2 = plain.find("gyro2 ");
+  plain.erase(g2, plain.find('\n', g2) + 1 - g2);
+  TEST_ASSERT_EQUAL_STRING(f.train(0).save_layout().c_str(), plain.c_str());
+  // a Pipeline reads a fleet's text, and a Fleet an old one
+  Pipeline lone;
+  TEST_ASSERT_TRUE(lone.load_layout(text));
+  TEST_ASSERT_EQUAL_INT(3, lone.layout.placed_count());
+  Fleet g;
+  TEST_ASSERT_TRUE(g.load_layout(plain));
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, g.train(1).yaw.scale());
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, f.train(0).yaw.scale(), g.train(0).yaw.scale());
+  Fleet h;
+  TEST_ASSERT_TRUE(h.load_layout(text));
+  TEST_ASSERT_EQUAL_INT(3, h.layout().placed_count());
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, f.train(1).yaw.scale(), h.train(1).yaw.scale());
+  TEST_ASSERT_TRUE(h.train(1).layout_loaded());
+  TEST_ASSERT_EQUAL_STRING(text.c_str(), h.save_layout().c_str());
+  // one train restarting keeps the layout; a fleet reset clears it
+  h.reset_train(1);
+  TEST_ASSERT_EQUAL_INT(3, h.layout().placed_count());
+  h.reset();
+  TEST_ASSERT_EQUAL_INT(0, int(h.layout().routes().size()));
+  TEST_ASSERT_EQUAL_INT(0, h.layout().placed_count());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -1992,5 +2170,8 @@ int main() {
   RUN_TEST(test_auto_stops_at_switch_simulated);
   RUN_TEST(test_drive_speed_locates_stop);
   RUN_TEST(test_replay_csv_edges);
+  RUN_TEST(test_fleet_shared_layout_run_022_033);
+  RUN_TEST(test_fleet_layout_joined_by_two_trains);
+  RUN_TEST(test_fleet_save_load_reset);
   return UNITY_END();
 }

@@ -20,12 +20,23 @@ namespace tracking {
 // The one processing chain: live IMU samples and SD replay both go through
 // feed(), so replayed runs show exactly what live ones would.
 class Pipeline : public StopSource {
+  TrackLayout own_layout_;  // before `layout`, which refers to it unless a shared one is given
+
  public:
+  Pipeline() : layout(own_layout_) {}
+  // A pipeline on a layout it does not own (Fleet: every train adds to and locates on one).
+  // The owner calls relink() on the others when graph_version() of one changed.
+  explicit Pipeline(TrackLayout& shared) : layout(shared) {}
+  Pipeline(const Pipeline&) = delete;
+  Pipeline& operator=(const Pipeline&) = delete;
+
   static constexpr int kHistN = 200;          // yaw-rate graph: 200 x 50 ms = 10 s
   static constexpr float kHistBinS = 0.05f;
   static constexpr size_t kMaxSegments = 40;
 
-  void reset();  // clears all results, keeps parameters, expected kinks, lap mode
+  // Clears all results, keeps parameters, expected kinks, lap mode. keep_layout: not the
+  // layout either (a shared one outlives one train's restart; the caller relinks).
+  void reset(bool keep_layout = false);
   // Forgets the map only: laps, routes, layout, drawn new track, station,
   // freeze. Keeps the gyro calibration, its learned scale and the curves.
   void clear_map();
@@ -41,7 +52,7 @@ class Pipeline : public StopSource {
   LapStats laps;
   LapFinder lapfind;
   TrackMap map;  // the last found lap laid out as pieces, rebuilt on every lap
-  TrackLayout layout;  // every lap found so far, combined where they share curves
+  TrackLayout& layout;  // every lap found so far, combined where they share curves
   GraphLocator gloc;   // the train on the layout's track graph, by its heading
   NewTrack fresh;      // track driven off the known graph, before a lap has it
   // Where the train is on the map now; false while there is no map or the
@@ -55,8 +66,17 @@ class Pipeline : public StopSource {
   // The layout as text (to keep it across a reboot), and back: the graph
   // locator then looks for the train on it (header "finding" until sure).
   // layout_version() changes whenever the layout does (save it then).
-  std::string save_layout() const;
-  bool load_layout(const std::string& text);
+  // `extra`: lines written between the header and the layout (Fleet's "gyro2"); load_layout
+  // reads a "gyro2 <scale> <laps>" line into k2/laps2 when given, else skips it.
+  std::string save_layout(const std::string& extra = std::string()) const;
+  bool load_layout(const std::string& text, float* k2 = nullptr, int* laps2 = nullptr);
+  // Counts the times the layout's track graph was given to the locator (a lap added, a
+  // layout loaded): another train on the same layout then calls relink().
+  uint32_t graph_version() const { return graph_version_; }
+  void relink();  // the shared layout changed under this train: locate/draw on its new graph
+  // The shared layout was replaced (loaded): start locating on it from scratch.
+  void adopt_layout(bool loaded, bool frozen);
+  void restore_scale(float k, int laps);  // the gyro scale saved with a layout
   uint32_t layout_version() const { return layout_version_; }
   bool layout_loaded() const { return layout_loaded_; }  // came from a saved one
   // A saved layout the laps driven do not fit (two in a row could not be
@@ -119,6 +139,7 @@ class Pipeline : public StopSource {
 
  private:
   uint32_t layout_version_ = 0;
+  uint32_t graph_version_ = 0;
   bool station_ = false;
   float st_x_ = 0, st_y_ = 0;
   bool layout_loaded_ = false;
