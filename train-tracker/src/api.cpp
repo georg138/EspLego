@@ -10,6 +10,7 @@
 #include "api_json.h"
 #include "app.h"
 #include "drive.h"
+#include "nodes.h"
 #include "sdlog.h"
 
 namespace api {
@@ -131,10 +132,10 @@ void run(const Command& c) {
       app_settings_changed();
       break;
     case Command::MAP_CLEAR:
-      g_pipe.clear_map();
+      g_fleet.clear_map();
       break;
     case Command::MAP_FREEZE:
-      if (g_pipe.layout.placed_count() > 0) g_pipe.set_frozen(c.a != 0);
+      if (g_pipe.layout.placed_count() > 0) g_fleet.set_frozen(c.a != 0);
       break;
     case Command::STATION_SET: {
       // snapped onto the nearest track point, like a long press on the map
@@ -185,6 +186,13 @@ void publish() {
   }
   tracking::ApiState s;
   tracking::fill_state(g_pipe, &s);
+  tracking::fill_trains(g_fleet, &s);
+  s.trains[0].online = true;
+  s.trains[0].hub = g_settings.drive_hub;
+  const nodes::Info ni = nodes::info();
+  s.trains[1].online = ni.online;
+  s.trains[1].hub = g_settings.drive_hub_b;
+  s.trains[1].battery_mv = ni.battery_mv;
   fill_device(&s);
   s.geo = g_geo_stamp;  // what /api/geometry serves now, not what it would
   std::string j = tracking::state_json(s);

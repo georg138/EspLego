@@ -170,6 +170,27 @@ void test_state_json() {
   TEST_ASSERT_NOT_NULL(strstr(state_json(s).c_str(), "\"kind\":\"split\""));
 }
 
+void test_trains_json() {
+  ApiState s;
+  std::string j = state_json(s);
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"trains\":[]"));  // not a fleet: empty
+  Fleet f;
+  fill_trains(f, &s);
+  s.trains[1].online = true;
+  s.trains[1].hub = 3;
+  s.trains[1].battery_mv = 3987;
+  s.trains[1].speed_cms = NAN;
+  j = state_json(s);
+  TEST_ASSERT_TRUE_MESSAGE(JsonCheck::valid(j), j.c_str());
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"trains\":[{\"id\":\"A\",\"online\":false"));
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "{\"id\":\"B\",\"online\":true"));
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"hubNo\":3,\"batteryMv\":3987"));
+  // what the old fields were is still there, in place
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"train\":{\"on\":"));
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"drive\":{\"enabled\""));
+  TEST_ASSERT_NOT_NULL(strstr(j.c_str(), "\"device\":{\"recording\""));
+}
+
 void test_empty_pipeline() {
   Pipeline p;
   ApiState s;
@@ -258,6 +279,7 @@ int main() {
   RUN_TEST(test_cmd_parse);
   RUN_TEST(test_cmd_rejects);
   RUN_TEST(test_state_json);
+  RUN_TEST(test_trains_json);
   RUN_TEST(test_empty_pipeline);
   RUN_TEST(test_geometry_wrong_switches);
   RUN_TEST(test_replay_state_json);

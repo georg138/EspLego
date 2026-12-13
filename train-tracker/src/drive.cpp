@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "app.h"
+#include "nodes.h"
 #include "sdlog.h"
 
 #if __has_include("secrets.h")
@@ -102,6 +103,7 @@ uint32_t g_next_send = 0;
 uint32_t g_knob_ms = 0;
 
 void on_recv(const uint8_t* mac, const uint8_t* data, int len) {
+  if (nodes::on_packet(mac, data, len)) return;  // a train node's, not the controller's
   trainlink::HubStatus s;
   if (len <= 0 || !trainlink::decode(data, size_t(len), &s)) return;
   portENTER_CRITICAL(&g_mux);
@@ -169,6 +171,7 @@ void begin() {
     return;
   }
   esp_now_register_recv_cb(on_recv);
+  nodes::begin();
   g_started = true;
 #endif
 }

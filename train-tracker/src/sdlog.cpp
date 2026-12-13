@@ -35,7 +35,11 @@ tracking::SpscRing<tracking::Sample> g_ring;
 // One CSV row; a drive marker (gx NaN, see push_drive) as
 // "#drv,<t>,<known>,<pct>,<level>" (level -1: unknown).
 int format_row(char* out, const tracking::Sample& s, int64_t t0) {
-  const long long t = static_cast<long long>(s.t_us - t0);
+  const bool b = (s.t_us & kTrainB) != 0;
+  const long long t = static_cast<long long>((s.t_us & ~kTrainB) - t0);
+  if (b)
+    return snprintf(out, 128, "#b,%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n", t, s.gx, s.gy, s.gz, s.ax,
+                    s.ay, s.az);
   if (std::isnan(s.gx))
     return snprintf(out, 128, "#drv,%lld,%d,%d,%.1f\n", t, int(s.gy), int(s.gz), s.ax);
   return snprintf(out, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n", t, s.gx, s.gy, s.gz, s.ax, s.ay,
@@ -48,7 +52,7 @@ std::atomic<uint32_t> g_retries{0};  // write errors recovered from in this reco
 std::atomic<uint32_t> g_gaps{0};     // ... of which lost data (more than the history)
 char g_errmsg[64] = "";
 char g_recname[20] = "";
-char g_note[128] = "";
+char g_note[256] = "";
 volatile uint32_t g_rec_t0_ms = 0, g_rec_t_ms = 0;
 
 struct FileInfo { char name[20]; uint32_t size; };
@@ -59,8 +63,8 @@ File g_rf;
 char g_rbuf[4096];
 int g_rlen = 0, g_rpos = 0;
 uint32_t g_rsize = 0;
-float g_cal[6];
-bool g_cal_ok = false;
+float g_cal[6], g_cal_b[6];
+bool g_cal_ok = false, g_cal_b_ok = false;
 
 struct Lock {
   Lock() { bus_lock(); }
@@ -245,7 +249,7 @@ void sd_task(void*) {
       g_retries = 0;
       snprintf(g_errmsg, sizeof g_errmsg, "%s", ok ? "" : "open failed");
       if (ok) {
-        char hdr[160];
+        char hdr[300];
         const int hl = snprintf(hdr, sizeof hdr, "t_us,gx,gy,gz,ax,ay,az\n%s%s", g_note,
                                 g_note[0] ? "\n" : "");
         stream = 0;
@@ -262,7 +266,7 @@ void sd_task(void*) {
 
     tracking::Sample s;
     while (open && g_ring.pop(s)) {
-      if (t0 < 0) t0 = s.t_us;
+      if (t0 < 0) t0 = s.t_us & ~kTrainB;
       n += format_row(buf + n, s, t0);
       g_rec_t_ms = millis();
       if (n >= kWriteBuf) write_out();
@@ -272,7 +276,7 @@ void sd_task(void*) {
       if (cmd == 2 || g_err) {
         // main loop stopped pushing before sending the command, so this drains everything
         while (g_ring.pop(s)) {
-          if (t0 < 0) t0 = s.t_us;
+          if (t0 < 0) t0 = s.t_us & ~kTrainB;
           n += format_row(buf + n, s, t0);
           if (n >= kWriteBuf) write_out();
         }
@@ -359,6 +363,12 @@ bool recording() { return g_rec; }
 uint32_t closed_count() { return g_closed; }
 void notify_list_changed() { g_free_dirty = true; ++g_closed; }
 void push(const tracking::Sample& s) { if (g_rec) g_ring.push(s); }
+void push_b(const tracking::Sample& s) {
+  if (!g_rec) return;
+  tracking::Sample m = s;
+  m.t_us |= kTrainB;
+  g_ring.push(m);
+}
 void push_drive(int64_t t_us, bool known, int pct, float level) {
   if (!g_rec) return;
   tracking::Sample m;
@@ -401,7 +411,7 @@ bool replay_open(const char* name) {
   if (!g_rf) return false;
   g_rsize = g_rf.size();
   g_rlen = g_rpos = 0;
-  g_cal_ok = false;
+  g_cal_ok = g_cal_b_ok = false;
   return true;
 }
 
@@ -466,6 +476,18 @@ bool replay_next(tracking::Sample& s) {
                         &g_cal[3], &g_cal[4], &g_cal[5]) == 6;
       continue;
     }
+    if (strncmp(line, "#calb,", 6) == 0) {
+      g_cal_b_ok = sscanf(line + 6, "%f,%f,%f,%f,%f,%f", &g_cal_b[0], &g_cal_b[1], &g_cal_b[2],
+                          &g_cal_b[3], &g_cal_b[4], &g_cal_b[5]) == 6;
+      continue;
+    }
+    if (strncmp(line, "#b,", 3) == 0) {
+      if (parse_line(line + 3, s)) {
+        s.t_us |= kTrainB;
+        return true;
+      }
+      continue;
+    }
     if (parse_line(line, s)) return true;
   }
 }
@@ -473,6 +495,12 @@ bool replay_next(tracking::Sample& s) {
 bool replay_cal(float bias[3], float up[3]) {
   if (!g_cal_ok) return false;
   for (int i = 0; i < 3; i++) { bias[i] = g_cal[i]; up[i] = g_cal[3 + i]; }
+  return true;
+}
+
+bool replay_cal_b(float bias[3], float up[3]) {
+  if (!g_cal_b_ok) return false;
+  for (int i = 0; i < 3; i++) { bias[i] = g_cal_b[i]; up[i] = g_cal_b[3 + i]; }
   return true;
 }
 

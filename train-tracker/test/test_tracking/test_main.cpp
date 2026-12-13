@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "car_sim.h"
+#include "feed_stats.h"
 #include "fleet.h"
 #include "lap_finder.h"
 #include "lap_stats.h"
@@ -2107,6 +2108,73 @@ void test_fleet_save_load_reset() {
   TEST_ASSERT_EQUAL_INT(0, h.layout().placed_count());
 }
 
+// A recording with train B's samples in it: "#b," lines next to train A's rows, B's calibration
+// as "#calb". A Fleet replays both; a plain Pipeline reads it as train A alone, as before.
+static std::string data_path_of(const char* name) {
+  std::string path = __FILE__;
+  return path.substr(0, path.find_last_of('/')) + "/../data/" + name;
+}
+
+void test_replay_csv_with_train_b() {
+  const char* out = "/tmp/esplego_fleet_b_test.csv";
+  {
+    FILE* o = fopen(out, "w");
+    TEST_ASSERT_NOT_NULL(o);
+    FILE* a = fopen(data_path_of("run_022.csv").c_str(), "r");
+    FILE* b = fopen(data_path_of("run_033.csv").c_str(), "r");
+    TEST_ASSERT_TRUE(a && b);
+    char line[256];
+    while (fgets(line, sizeof line, a)) fputs(line, o);
+    while (fgets(line, sizeof line, b)) {
+      long long t;
+      if (strncmp(line, "#cal,", 5) == 0) {
+        fprintf(o, "#calb,%s", line + 5);
+      } else if (sscanf(line, "%lld,", &t) == 1) {
+        fprintf(o, "#b,%lld%s", t + 30000000LL, strchr(line, ','));  // 30 s later
+      }
+    }
+    fclose(a);
+    fclose(b);
+    fclose(o);
+  }
+  // as a Fleet: the same outcome as feeding the two runs interleaved
+  Fleet f;
+  TEST_ASSERT_TRUE(replay_csv_fleet_file(f, out, nullptr));
+  Fleet g;
+  const auto o = run_fleet(g, {{"run_022.csv", 0, 0}, {"run_033.csv", 1, 30000000}}, 3);
+  TEST_ASSERT_EQUAL_UINT32(o.laps[0], f.train(0).lapfind.laps());
+  TEST_ASSERT_EQUAL_UINT32(o.laps[1], f.train(1).lapfind.laps());
+  TEST_ASSERT_EQUAL_UINT32(o.segs[1], f.train(1).segment_count());
+  TEST_ASSERT_EQUAL_INT(o.routes, int(f.layout().routes().size()));
+  TEST_ASSERT_EQUAL_STRING(g.save_layout().c_str(), f.save_layout().c_str());
+  // an old reader sees train A alone
+  Pipeline p;
+  TEST_ASSERT_TRUE(replay_csv_file(p, out));
+  const Alone a = run_alone("run_022.csv");
+  TEST_ASSERT_EQUAL_UINT32(a.laps, p.lapfind.laps());
+  TEST_ASSERT_EQUAL_UINT32(a.segs, p.segment_count());
+  remove(out);
+}
+
+void test_feed_stats() {
+  FeedStats s;
+  s.add(100);
+  s.add(300);
+  s.add(200);
+  s.roll();
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 200.0f, s.mean());
+  TEST_ASSERT_EQUAL_UINT32(300, s.max());
+  TEST_ASSERT_EQUAL_UINT32(3, s.calls());
+  s.add(50);
+  s.roll();  // the window starts over, the peak does not
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 50.0f, s.mean());
+  TEST_ASSERT_EQUAL_UINT32(50, s.max());
+  TEST_ASSERT_EQUAL_UINT32(300, s.peak());
+  s.roll();
+  TEST_ASSERT_EQUAL_UINT32(0, s.calls());
+  TEST_ASSERT_EQUAL_FLOAT(0, s.mean());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -2173,5 +2241,7 @@ int main() {
   RUN_TEST(test_fleet_shared_layout_run_022_033);
   RUN_TEST(test_fleet_layout_joined_by_two_trains);
   RUN_TEST(test_fleet_save_load_reset);
+  RUN_TEST(test_replay_csv_with_train_b);
+  RUN_TEST(test_feed_stats);
   return UNITY_END();
 }

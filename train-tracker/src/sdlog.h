@@ -12,6 +12,12 @@
 // so every SD access and every display push holds bus_lock().
 namespace sdlog {
 
+// Train B's samples (a second node's IMU) go through the same ring and file: Sample::t_us has
+// this bit set, and the file row is "#b,<t_us>,gx,..." (old readers skip it as a comment). The
+// calibration of B at REC time is a "#calb,..." line next to "#cal". replay_next() hands B's
+// rows back with the bit set.
+constexpr int64_t kTrainB = int64_t(1) << 60;
+
 void begin();
 bool present();
 void bus_lock();
@@ -30,6 +36,7 @@ void push(const tracking::Sample& s);   // main loop, only while recording()
 // The speed setting the hub runs at (Pipeline::set_drive), in the same
 // stream: a "#drv,<t>,<known>,<pct>" line. replay_next() returns it as a
 // sample with gx NaN, gy known, gz pct.
+void push_b(const tracking::Sample& s);  // main loop, only while recording()
 void push_drive(int64_t t_us, bool known, int pct, float level);
 const char* rec_name();
 uint32_t rec_bytes();
@@ -60,6 +67,8 @@ bool replay_next(tracking::Sample& s);   // false at end of file (drive markers:
 // The "#cal,bgx,bgy,bgz,ux,uy,uz" line of the file being replayed, once
 // replay_next() has passed it (it comes right after the header).
 bool replay_cal(float bias[3], float up[3]);
+// ... and "#calb" for train B.
+bool replay_cal_b(float bias[3], float up[3]);
 float replay_progress();
 
 }  // namespace sdlog

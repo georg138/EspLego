@@ -25,12 +25,21 @@ bool read_csv(FILE* f, CsvRun* run) {
                              &run->cal[2], &run->cal[3], &run->cal[4], &run->cal[5]) == 6;
       continue;
     }
+    if (strncmp(line, "#calb,", 6) == 0) {
+      run->have_cal_b = sscanf(line + 6, "%f,%f,%f,%f,%f,%f", &run->cal_b[0], &run->cal_b[1],
+                               &run->cal_b[2], &run->cal_b[3], &run->cal_b[4],
+                               &run->cal_b[5]) == 6;
+      continue;
+    }
+    // train B's samples ride in the same file as "#b,<same columns>" lines
+    const bool b = strncmp(line, "#b,", 3) == 0;
     Sample s;
     long long t;
-    if (sscanf(line, "%lld,%f,%f,%f,%f,%f,%f", &t, &s.gx, &s.gy, &s.gz, &s.ax, &s.ay, &s.az) != 7)
+    if (sscanf(line + (b ? 3 : 0), "%lld,%f,%f,%f,%f,%f,%f", &t, &s.gx, &s.gy, &s.gz, &s.ax,
+               &s.ay, &s.az) != 7)
       continue;
     s.t_us = t + kLeadUs;
-    run->samples.push_back(s);
+    (b ? run->samples_b : run->samples).push_back(s);
   }
   return !run->samples.empty();
 }
@@ -43,11 +52,10 @@ bool read_csv_file(const char* path, CsvRun* run) {
   return ok;
 }
 
-bool calibrate_for_replay(Pipeline& p, const CsvRun& run) {
-  const auto& all = run.samples;
+static bool calibrate(Pipeline& p, const std::vector<Sample>& all, bool have_cal, const float* cal) {
   if (all.empty()) return false;
-  if (run.have_cal) {
-    p.yaw.set_calibration(run.cal, run.cal + 3);
+  if (have_cal) {
+    p.yaw.set_calibration(cal, cal + 3);
   } else {
     Sample m{};
     int n = 0;
@@ -67,6 +75,14 @@ bool calibrate_for_replay(Pipeline& p, const CsvRun& run) {
   return p.yaw.calibrated();
 }
 
+bool calibrate_for_replay(Pipeline& p, const CsvRun& run) {
+  return calibrate(p, run.samples, run.have_cal, run.cal);
+}
+
+bool calibrate_b_for_replay(Pipeline& p, const CsvRun& run) {
+  return calibrate(p, run.samples_b, run.have_cal_b, run.cal_b);
+}
+
 void apply_drive(Pipeline& p, const CsvRun& run, size_t* di, int64_t t_us) {
   for (; *di < run.drv.size() && run.drv[*di].t_us <= t_us; ++*di)
     p.set_drive(run.drv[*di].known, run.drv[*di].pct, run.drv[*di].level);
@@ -82,6 +98,32 @@ bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each) {
     if (each) each(p, s);
   }
   return true;
+}
+
+bool replay_csv_fleet(Fleet& f, FILE* file, const FleetStep& each) {
+  CsvRun run;
+  if (!read_csv(file, &run) || !calibrate_for_replay(f.train(0), run)) return false;
+  const bool have_b = !run.samples_b.empty();
+  if (have_b && !calibrate_b_for_replay(f.train(1), run)) return false;
+  size_t ia = 0, ib = 0, di = 0;
+  while (ia < run.samples.size() || ib < run.samples_b.size()) {
+    // the earlier one next (A first on a tie)
+    const bool a = ib >= run.samples_b.size() ||
+                   (ia < run.samples.size() && run.samples[ia].t_us <= run.samples_b[ib].t_us);
+    const Sample& s = a ? run.samples[ia++] : run.samples_b[ib++];
+    if (a) apply_drive(f.train(0), run, &di, s.t_us);
+    f.feed(a ? 0 : 1, s);
+    if (each) each(f, a ? 0 : 1, s);
+  }
+  return true;
+}
+
+bool replay_csv_fleet_file(Fleet& f, const char* path, const FleetStep& each) {
+  FILE* file = fopen(path, "r");
+  if (!file) return false;
+  const bool ok = replay_csv_fleet(f, file, each);
+  fclose(file);
+  return ok;
 }
 
 bool replay_csv_file(Pipeline& p, const char* path, const ReplayStep& each) {

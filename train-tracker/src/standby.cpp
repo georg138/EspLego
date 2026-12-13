@@ -5,6 +5,7 @@
 #include <esp_sleep.h>
 
 #include "app.h"
+#include "nodes.h"
 #include "drive.h"
 #include "net.h"
 #include "power.h"
@@ -71,7 +72,8 @@ bool active() {
   const uint32_t r = rfid::reads();
   const bool tag = r != last_reads;
   last_reads = r;
-  return tag || servo::powered() || !g_pipe.yaw.stationary() || M5.Touch.getCount() > 0 || sdlog::recording() ||
+  return tag || servo::powered() || !g_pipe.yaw.stationary() ||
+         (nodes::online() && !g_fleet.train(1).yaw.stationary()) || M5.Touch.getCount() > 0 || sdlog::recording() ||
          g_replay.loaded || net::ota_active() || web::busy() || power::usb() ||
          (drive::linked() && drive::is_auto());
 }

@@ -78,6 +78,20 @@ void fill_state(const Pipeline& p, ApiState* o) {
   o->geo = geometry_stamp(p);
 }
 
+void fill_trains(const Fleet& f, ApiState* o) {
+  o->n_trains = Fleet::kTrains;
+  for (int i = 0; i < Fleet::kTrains; i++) {
+    const Pipeline& p = f.train(i);
+    TrainInfo& t = o->trains[i];
+    t.pose = train_pose(p);
+    t.sure = p.gloc.sure();
+    t.stationary = p.yaw.stationary();
+    t.speed_cms = p.speed_now();
+    t.heading_deg = p.yaw.heading_deg();
+    t.located_route = p.located_route();
+  }
+}
+
 std::string state_json(const ApiState& s) {
   JsonOut j;
   j.raw("{");
@@ -164,6 +178,28 @@ std::string state_json(const ApiState& s) {
   j.key("waitSwitch"); j.integer(s.wait_switch_s); j.raw(",");
   j.key("gap"); j.integer(s.stop_gap_cm);
   j.raw("},");
+  j.key("trains"); j.raw("[");
+  for (int i = 0; i < s.n_trains && i < Fleet::kTrains; i++) {
+    const TrainInfo& t = s.trains[i];
+    if (i) j.raw(",");
+    j.raw("{");
+    j.key("id"); j.str(i == 0 ? "A" : "B"); j.raw(",");
+    j.key("online"); j.boolean(t.online); j.raw(",");
+    j.key("on"); j.boolean(t.pose.on); j.raw(",");
+    j.key("unsure"); j.boolean(t.pose.unsure); j.raw(",");
+    j.key("x"); j.num(t.pose.x); j.raw(",");
+    j.key("y"); j.num(t.pose.y); j.raw(",");
+    j.key("hdg"); j.num(t.pose.hdg); j.raw(",");
+    j.key("sure"); j.boolean(t.sure); j.raw(",");
+    j.key("stationary"); j.boolean(t.stationary); j.raw(",");
+    j.key("speed"); j.num(t.speed_cms); j.raw(",");
+    j.key("heading"); j.num(t.heading_deg); j.raw(",");
+    j.key("route"); j.integer(t.located_route); j.raw(",");
+    j.key("hubNo"); j.integer(t.hub); j.raw(",");
+    j.key("batteryMv"); j.integer(t.battery_mv);
+    j.raw("}");
+  }
+  j.raw("],");
   j.key("device"); j.raw("{");
   j.key("recording"); j.boolean(s.recording); j.raw(",");
   j.key("recName"); j.str(s.rec_name); j.raw(",");

@@ -17,6 +17,7 @@ void Settings::load() {
   servo_a_deg = p.getInt("sva", servo_a_deg);
   servo_b_deg = p.getInt("svb", servo_b_deg);
   drive_hub = p.getInt("dhub", drive_hub);
+  drive_hub_b = p.getInt("dhubb", drive_hub_b);
   cruise = p.getInt("cruise", cruise);
   auto_station = p.getBool("astn", auto_station);
   auto_split = p.getBool("asplit", auto_split);
@@ -42,6 +43,7 @@ void Settings::save() const {
   p.putInt("sva", servo_a_deg);
   p.putInt("svb", servo_b_deg);
   p.putInt("dhub", drive_hub);
+  p.putInt("dhubb", drive_hub_b);
   p.putInt("cruise", cruise);
   p.putBool("astn", auto_station);
   p.putBool("asplit", auto_split);
@@ -71,4 +73,8 @@ void Settings::apply(tracking::Pipeline& p) const {
   p.seg.set_params(sp);
   p.laps.set_expected_kinks(expected_kinks);
   p.laps.set_mode(auto_lap ? tracking::LapStats::Mode::AUTO : tracking::LapStats::Mode::MANUAL);
+}
+
+void Settings::apply(tracking::Fleet& f) const {
+  for (int i = 0; i < tracking::Fleet::kTrains; i++) apply(f.train(i));
 }

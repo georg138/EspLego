@@ -1,4 +1,5 @@
 #pragma once
+#include "fleet.h"
 #include "pipeline.h"
 
 // Tunables edited on the Rec screen, kept in NVS so they survive a reboot.
@@ -21,6 +22,8 @@ struct Settings {
   // Driving through the knob controller (src/drive, MAP): this train's hub
   // (1..5) and the AUTO cruise speed.
   int drive_hub = 2;
+  // Train B's hub (the node on the second train); AUTO/drive is train A's only for now.
+  int drive_hub_b = 3;
   int cruise = 30;
   // AUTO stops (AUTO screen): at the station (set on MAP), before switches
   // entered at the points end (split) / at an exit (trail); waits, and how
@@ -36,4 +39,5 @@ struct Settings {
   void load();
   void save() const;
   void apply(tracking::Pipeline& p) const;
+  void apply(tracking::Fleet& f) const;  // every train
 };

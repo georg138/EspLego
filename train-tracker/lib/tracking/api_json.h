@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 
+#include "fleet.h"
 #include "pipeline.h"
 
 namespace tracking {
@@ -15,6 +16,19 @@ struct TrainPose {
   float x = 0, y = 0, hdg = 0;
 };
 TrainPose train_pose(const Pipeline& p);
+
+// One train of the fleet, as /api/state's "trains" array lists it (A first).
+struct TrainInfo {
+  bool online = false;  // A: always; B: its node's packets are arriving
+  TrainPose pose;
+  bool sure = false;
+  bool stationary = false;
+  float speed_cms = 0;
+  float heading_deg = 0;
+  int located_route = -1;
+  int hub = 0;          // the hub (1..5) this train is, 0 = none
+  int battery_mv = 0;   // B: its node's battery
+};
 
 // What the web UI shows live: plain values copied by the firmware from its
 // drive / settings / recording state (the pipeline-derived ones are filled
@@ -56,6 +70,9 @@ struct ApiState {
   // stop rules / settings
   bool auto_station = false, auto_split = false, auto_trail = false;
   int wait_station_s = 0, wait_switch_s = 0, stop_gap_cm = 0;
+  // every train (A first); n_trains 0: not a fleet (the host's single pipeline)
+  int n_trains = 0;
+  TrainInfo trains[Fleet::kTrains];
   // device
   bool recording = false;
   const char* rec_name = "";
@@ -67,6 +84,9 @@ struct ApiState {
 
 // The pipeline-derived fields.
 void fill_state(const Pipeline& p, ApiState* out);
+
+// The per-train fields of `trains` from the fleet (online/hub/battery are the caller's).
+void fill_trains(const Fleet& f, ApiState* out);
 
 // GET /api/state.
 std::string state_json(const ApiState& s);

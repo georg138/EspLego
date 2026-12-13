@@ -7,10 +7,12 @@
 #include <cstdio>
 #include <cstring>
 
+#include "api_json.h"
 #include "app.h"
 #include "drive.h"
 #include "imu_task.h"
 #include "net.h"
+#include "nodes.h"
 #include "power.h"
 #include "rfid.h"
 #include "sdlog.h"
@@ -31,7 +33,8 @@ constexpr uint16_t rgb(int r, int g, int b) {
 constexpr uint16_t BLACK = 0, WHITE = 0xFFFF, GREY = rgb(130, 130, 130), DARK = rgb(40, 40, 40),
                    MID = rgb(70, 70, 70), RED = rgb(220, 50, 40), GREEN = rgb(40, 200, 80),
                    YELLOW = rgb(250, 210, 40), CYAN = rgb(60, 200, 230), ORANGE = rgb(250, 140, 30),
-                   BLUE = rgb(50, 110, 230), DKRED = rgb(120, 30, 30);
+                   BLUE = rgb(50, 110, 230), DKRED = rgb(120, 30, 30),
+                   MAGENTA = rgb(230, 80, 250);  // train B
 
 constexpr int BANNER_X = 184;
 
@@ -40,9 +43,9 @@ struct R {
   bool in(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_MAP, S_AUTO, S_REC, S_TEST };
-constexpr int kScreens = 7;
-const char* const kNavLabel[kScreens] = {"LIVE", "SEGS", "LAP", "MAP", "AUTO", "REC", "TEST"};
+enum Screen : uint8_t { S_LIVE, S_SEGS, S_LAP, S_MAP, S_AUTO, S_REC, S_TEST, S_INFO };
+constexpr int kScreens = 8;
+const char* const kNavLabel[kScreens] = {"LIVE", "SEGS", "LAP", "MAP", "AUTO", "REC", "TEST", "INFO"};
 
 M5Canvas cv(&M5.Display);
 bool g_ok = false;
@@ -500,7 +503,8 @@ void draw_map() {
   bool trails = false;
   for (const auto& t : N.trails()) trails |= t.new_cm >= 60.0f || t.closed;
   // a saved layout (or new track beside it): always the whole layout
-  const bool combined = ((trails || g_pipe.layout_loaded() || g_pipe.frozen() || !M.valid()) &&
+  const bool combined = ((trails || g_pipe.layout_loaded() || g_pipe.frozen() || !M.valid() ||
+                          (nodes::online() && L.placed_count() > 0)) &&
                          L.placed_count() > 0) ||
                         (cur >= 0 && L.routes()[cur].placed &&
                          (L.placed_count() > 1 || !L.graph().switches().empty()));
@@ -649,20 +653,42 @@ void draw_map() {
     }
   }
 
+  // train B (the node's pipeline), on the same layout: a magenta marker with a "B"; hollow
+  // while its locator is unsure. Only drawn on the combined layout, whose frame both share.
+  const bool b_online = nodes::online();
+  if (combined && b_online) {
+    const TrainPose pb = train_pose(g_fleet.train(1));
+    if (pb.on) {
+      const float r = pb.hdg * 3.14159265f / 180.0f;
+      const int x = sx(pb.x), y = sy(pb.y);
+      cv.drawWideLine(x, y, x + int(std::cos(r) * 14), y - int(std::sin(r) * 14), 2, MAGENTA);
+      if (pb.unsure || !g_fleet.train(1).gloc.sure()) {
+        cv.drawCircle(x, y, 6, MAGENTA);
+        cv.drawCircle(x, y, 5, MAGENTA);
+      } else {
+        cv.fillCircle(x, y, 6, MAGENTA);
+      }
+      normal();
+      put(x + 8, y - 16, "B", MAGENTA);
+    }
+  }
+
   // legend: a row under the header
   normal();
   {
     struct Key { uint16_t col; const char* name; };
     static const Key keys[] = {{WHITE, "straight"}, {CYAN, "R40"}, {ORANGE, "R56"},
-                               {YELLOW, "switch"}, {RED, "train"}};
+                               {YELLOW, "switch"}, {RED, "A"}, {MAGENTA, "B"}};
     const int ly = 25, my = ly + cv.fontHeight() / 2;
     int x = 6;
     for (const Key& key : keys) {
-      if (key.col == RED) cv.fillCircle(x + 4, my, 4, RED);
-      else cv.drawWideLine(x, my, x + 10, my, 2, key.col);
+      const bool off = key.col == MAGENTA && !b_online;  // B's node is not sending
+      const uint16_t col = off ? GREY : key.col;
+      if (key.col == RED || key.col == MAGENTA) cv.fillCircle(x + 4, my, 4, col);
+      else cv.drawWideLine(x, my, x + 10, my, 2, col);
       x += 14;
-      put(x, ly, key.name, key.col);
-      x += tw(key.name) + 10;
+      put(x, ly, off ? "B off" : key.name, col);
+      x += tw(off ? "B off" : key.name) + 10;
     }
   }
   if (L.placed_count() > 0)
@@ -680,6 +706,63 @@ void draw_map() {
              alone.straight_pieces(), alone.closure_cm());
   put(6, NAV_Y - 18, b, GREY);
   if (drive::enabled()) draw_drive();
+}
+
+// ---- Info: CPU per train, train B's link ----
+
+constexpr R IN_HM{200, 150, 30, 22}, IN_HP{282, 150, 30, 22};
+
+void draw_info() {
+  header("INFO  trains");
+  normal();
+  char b[72];
+  int y = 26;
+  // Phase 0 of MULTI_TRAIN_PLAN: how long Pipeline::feed() takes per sample, so the CPU
+  // budget for more trains is measured, not guessed (the main loop has 5 ms per sample at 200 Hz)
+  put(6, y, "feed() per sample   mean / max us   load", GREY);
+  y += 18;
+  for (int i = 0; i < 2; i++) {
+    const FeedStats& f = app_feed_stats(i);
+    const float load = f.mean() * float(f.calls()) / 10000.0f;  // % of one core
+    snprintf(b, sizeof b, "%c  %4.0f / %4u  (peak %u)   %.1f%%  %u Hz", "AB"[i], f.mean(),
+             unsigned(f.max()), unsigned(f.peak()), load, unsigned(f.calls()));
+    put(6, y, b, i == 0 ? RED : MAGENTA);
+    y += 16;
+  }
+  y += 6;
+  const nodes::Info n = nodes::info();
+  snprintf(b, sizeof b, "train B node: %s", n.online ? "ONLINE" : (n.seen ? "OFFLINE" : "not seen"));
+  put(6, y, b, n.online ? GREEN : (n.seen ? ORANGE : GREY));
+  y += 18;
+  if (n.seen) {
+    snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x  %u pkt/s", n.mac[0], n.mac[1], n.mac[2],
+             n.mac[3], n.mac[4], n.mac[5], unsigned(n.pps));
+    put(6, y, b, WHITE);
+    y += 16;
+    snprintf(b, sizeof b, "lost %u  recovered %u  dup %u  restarts %u", unsigned(n.lost),
+             unsigned(n.recovered), unsigned(n.duplicates), unsigned(n.resyncs));
+    put(6, y, b, n.lost ? YELLOW : GREY);
+    y += 16;
+  }
+  if (n.status) {
+    snprintf(b, sizeof b, "node %.2f V%s  %u Hz  drop %u  ovf %u", n.battery_mv / 1000.0f,
+             n.charging ? " chg" : "", unsigned(n.rate_hz), unsigned(n.node_dropped),
+             unsigned(n.node_overflow));
+    put(6, y, b, n.battery_mv && n.battery_mv < 3500 ? RED : GREY);
+  }
+  put(6, 154, "train B hub", GREY);
+  button(IN_HM, "-", MID);
+  snprintf(b, sizeof b, "H%d", g_settings.drive_hub_b);
+  put(256, 154, b, WHITE, 1);
+  button(IN_HP, "+", MID);
+  put(6, 176, "(speed control stays with train A for now)", GREY);
+}
+
+void info_touch(int x, int y) {
+  int d = IN_HM.in(x, y) ? -1 : IN_HP.in(x, y) ? 1 : 0;
+  if (!d) return;
+  g_settings.drive_hub_b = (g_settings.drive_hub_b - 1 + d + trainlink::kMaxHubs) % trainlink::kMaxHubs + 1;
+  app_settings_changed();
 }
 
 // ---- Rec / Replay ----
@@ -1158,6 +1241,9 @@ void touch(int x, int y) {
     case S_TEST:
       test_touch(x, y);
       break;
+    case S_INFO:
+      info_touch(x, y);
+      break;
     case S_AUTO:
       auto_touch(x, y);
       break;
@@ -1165,12 +1251,12 @@ void touch(int x, int y) {
       if (CLEAR_BTN.in(x, y) && map_shown()) {
         // twice: everything the map learned is deleted (also the saved copy)
         if (g_clear_ms && millis() - g_clear_ms < kClearConfirmMs) {
-          g_pipe.clear_map();
+          g_fleet.clear_map();
           g_clear_ms = 0;
         } else {
           g_clear_ms = millis();
         }
-      } else if (FREEZE_BTN.in(x, y) && g_pipe.layout.placed_count() > 0) g_pipe.set_frozen(!g_pipe.frozen());
+      } else if (FREEZE_BTN.in(x, y) && g_pipe.layout.placed_count() > 0) g_fleet.set_frozen(!g_pipe.frozen());
       else if (drive::enabled()) drive_touch(x, y);
       break;
     default:
@@ -1237,6 +1323,7 @@ void update() {
     case S_AUTO: draw_auto(); break;
     case S_REC: draw_rec(); break;
     case S_TEST: draw_test(); break;
+    case S_INFO: draw_info(); break;
   }
   draw_nav();
   // Standby countdown, on every screen (a touch cancels it).
