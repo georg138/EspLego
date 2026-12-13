@@ -17,7 +17,11 @@ constexpr int kMaxHubs = 5;         // hub numbers 1..5
 // HUB_STATUS: the first HubStatus layout (8 bytes per hub); HUB_STATUS2 adds
 // the hub's min/max power and full-battery voltage (12 bytes per hub). Both
 // decode; encode writes HUB_STATUS2.
-enum Type : uint8_t { SPEED = 1, HUB_STATUS = 2, HUB_STATUS2 = 3, LIMITS = 4 };
+// IMU/NODE_STATUS: a train node (StickS3) -> the CoreS3; BEACON: the CoreS3 -> broadcast, so
+// nodes find its MAC. The knob controller ignores these (its decode() calls reject them).
+enum Type : uint8_t {
+  SPEED = 1, HUB_STATUS = 2, HUB_STATUS2 = 3, LIMITS = 4, IMU = 5, NODE_STATUS = 6, BEACON = 7
+};
 // MANUAL: the knob drives. AUTO: the coordinator sends a request -100..100
 // (like a knob: since 2026-12-09 the controller takes it as the power % of
 // the full-battery voltage, held within min..max and battery-scaled; older
@@ -91,6 +95,93 @@ uint8_t type_of(const uint8_t* buf, size_t len);
 bool decode(const uint8_t* buf, size_t len, Speed* out);
 bool decode(const uint8_t* buf, size_t len, HubStatus* out);
 bool decode(const uint8_t* buf, size_t len, Limits* out);
+
+// ---- train nodes (a board riding a train, streaming its raw IMU) ----
+
+constexpr int kImuBatch = 8;  // samples per batch; a packet holds this batch and the one before
+
+// One raw IMU reading: the chip's int16 counts and the time since the sample before it.
+struct ImuSample {
+  int16_t g[3] = {0, 0, 0};  // gyro x y z (counts)
+  int16_t a[3] = {0, 0, 0};  // accel x y z (counts)
+  uint16_t dt_us = 0;
+};
+
+// Node -> CoreS3, ~25 packets/s. Packet seq numbers count batches: this packet carries batch
+// `seq` (cur) and batch `seq-1` (prev), so one lost packet loses nothing. A sample's dt_us is
+// the time since the sample before it (the first of a batch: since the last of the one before).
+// Scale factors travel in the header (dps and g per count): the receiver converts.
+struct Imu {
+  uint16_t seq = 0;
+  uint8_t node = 1;  // 1..kMaxNodes
+  uint8_t boot = 0;  // changes when the node restarts (the receiver resyncs)
+  float gyro_dps_lsb = 0, accel_g_lsb = 0;
+  uint8_t n_prev = 0, n_cur = 0;  // 0..kImuBatch
+  ImuSample prev[kImuBatch], cur[kImuBatch];
+};
+constexpr int kMaxNodes = 4;
+
+// Node -> CoreS3, 1 Hz. Besides health it carries the node's stillness calibration (gyro bias,
+// gravity direction at boot), like the "#cal" line of a recording.
+struct NodeStatus {
+  uint16_t seq = 0;
+  uint8_t node = 1, boot = 0;
+  uint16_t battery_mv = 0;  // 0 = unknown
+  uint16_t rate_hz = 0;     // measured IMU rate
+  uint16_t dropped = 0;     // batches not sent (radio busy / queue full), since boot
+  uint16_t overflow = 0;    // IMU samples missed (FIFO overflow / read too late), since boot
+  bool charging = false;
+  bool still = false;       // the node has been standing still (for deep sleep)
+  bool cal_valid = false;
+  int16_t bias_mdps[3] = {0, 0, 0};  // gyro bias, 0.001 dps
+  int16_t up_e4[3] = {0, 0, 0};      // unit gravity "up" vector x 10000
+};
+
+// CoreS3 -> broadcast, 1 Hz: "the tracker is here" (nodes take the sender's MAC).
+struct Beacon {
+  uint16_t seq = 0;
+  uint8_t channel = 0;  // its Wi-Fi channel, 0 = unknown
+};
+
+size_t encode(const Imu& s, uint8_t* buf);
+size_t encode(const NodeStatus& s, uint8_t* buf);
+size_t encode(const Beacon& s, uint8_t* buf);
+bool decode(const uint8_t* buf, size_t len, Imu* out);
+bool decode(const uint8_t* buf, size_t len, NodeStatus* out);
+bool decode(const uint8_t* buf, size_t len, Beacon* out);
+
+// A sample converted for the tracker, on the node's own timeline (t_us counts from its first
+// sample; samples of lost batches are skipped but their time is kept).
+struct ImuOut {
+  int64_t t_us = 0;
+  float g[3] = {0, 0, 0};  // dps
+  float a[3] = {0, 0, 0};  // g
+};
+
+// Receiver side of one node: turns Imu packets into the in-order sample stream. Duplicates and
+// old packets are dropped by seq, a batch whose packet was lost is taken from the next packet's
+// prev, and what no packet carries any more is counted as lost (its time is estimated).
+class ImuReassembler {
+ public:
+  static constexpr size_t kMaxOut = 2 * kImuBatch;
+  // Writes up to kMaxOut samples to out, returns how many (0 for a duplicate).
+  size_t push(const Imu& p, ImuOut* out);
+  void reset() { *this = ImuReassembler(); }
+  uint32_t packets() const { return packets_; }
+  uint32_t duplicates() const { return dups_; }
+  uint32_t recovered() const { return recovered_; }  // batches taken from a later packet's prev
+  uint32_t lost() const { return lost_; }            // batches no packet carried
+  uint32_t resyncs() const { return resyncs_; }      // node restarts / stream jumps
+
+ private:
+  size_t emit(const ImuSample* s, int n, const Imu& p, ImuOut* out);
+  bool have_ = false;
+  uint8_t boot_ = 0;
+  uint16_t last_ = 0;
+  int64_t t_us_ = 0;
+  float avg_dt_us_ = 5000;
+  uint32_t packets_ = 0, dups_ = 0, recovered_ = 0, lost_ = 0, resyncs_ = 0;
+};
 
 // Safety timeout on the controller: a hub in AUTO/POWER or capped by the coordinator
 // is braked when no Speed for it arrived for this long.
