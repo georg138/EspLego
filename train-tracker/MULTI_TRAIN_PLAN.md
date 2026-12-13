@@ -310,6 +310,45 @@ a held-knob adjustment).
   station stops shows a smaller stop error than before (`last error` on the
   AUTO screen). A recording with `#drv` lines replays to the same stops.
 
+## Status 2026-12-13: a second train on the existing parts (Phase 1 slice + a StickS3 node)
+
+Written and host-tested, building (`cores3`, `sticks3`, controller); **nothing flashed or run on
+hardware** (the StickS3 had not arrived). This implements a slice of phases 0, 1 and 2 with the
+M5Stack StickS3 (ESP32-S3-PICO-1-N8R8, BMI270) as the train node instead of the S3-Matrix:
+- **Packets** (`lib/trainlink`): `Imu` (8 samples, the previous batch repeated, scales in the
+  header; 243 B), `NodeStatus` (1 Hz, with the stillness calibration), `Beacon` (CoreS3 ->
+  broadcast, 1 Hz), `ImuReassembler` (dedupe by seq, recovers a lost packet from the next one's
+  prev, counts lost batches). The knob controller ignores them.
+- **Fleet** (`lib/tracking/fleet.*`): two `Pipeline`s on one `TrackLayout`; `Pipeline` refers to
+  a layout it may not own (default: its own, one train behaves as before). A lap found by either
+  train relinks the other's locator and NewTrack. Layout text gets an optional `gyro2` line.
+  Host tests: run 22 (A) + run 33 (B, 30 s later): the layout is learned once (3 routes), B is
+  located 2 s after its start (alone: 45 s), both trains' laps and segments equal their solo
+  runs; run 33 + run 27 join into the figure 8; save/load/reset.
+- **Node firmware** (`src/node/`, env `sticks3`, M5Unified): 200 Hz like the CoreS3, ESP-NOW
+  unicast to the CoreS3 found by its beacon, channel from a directed AP scan or channel hopping,
+  OTA by a button hold, display off, deep sleep when still.
+- **CoreS3:** receives train B (`src/nodes`), MAP draws both, INFO screen, `/api/state` `trains`,
+  recordings with `#b` rows. Speed control is still train A's only.
+
+**CPU numbers (Phase 0): to measure on the device.** The INFO screen shows `feed()` mean/max
+microseconds per train and the load in % of one core (budget: 5 ms per sample per train at 200
+Hz). Measure with A and B both running, over a lap that adds to the layout (the max spikes at
+`layout.add`), then fill in here. The pure ESP-NOW receive + reassembly runs in the Wi-Fi task.
+
+Open items:
+- Everything on hardware: node BMI270 address/axes, the packet loss at 25 pkt/s next to the
+  controller link and Wi-Fi, the node's clock drift against the CoreS3's (only differences are
+  used), the node's real battery life and the deep-sleep current (PMIC), `qio` flash on the
+  StickS3 board definition (no official PlatformIO board yet).
+- Speed control and AUTO for train B (a second `drive` state per train and per-hub models),
+  collision avoidance, more than one node (`nodes` takes node 1 only, `Fleet::kTrains` is 2).
+- Per-train calibration of what `gyro2` stores (only the scale); the station and AUTO stay with
+  train A; the web UI does not draw train B yet (the data is in `trains`).
+- Standby: the CoreS3 stays awake while train B moves, but a pairing/authentication beyond "first
+  MAC wins" is not there.
+- The plan's Waveshare ESP32-S3-Matrix node and phases 2a, 3, 3b, 5-7 are unchanged.
+
 ## Later phases (after milestone 1; commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 
 ### 0. Measure: can one CoreS3 run 4 pipelines at 200 Hz?

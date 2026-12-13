@@ -173,6 +173,70 @@ All stops share the coasting learned at each stop. After a stop that stop is
 skipped until the train is past it, so two stops close together both count.
 Only while the locator is sure.
 
+### Second train: StickS3 node (train B)
+
+An **M5Stack StickS3** (ESP32-S3-PICO-1-N8R8, BMI270, 250 mAh) on a second
+train streams its raw IMU over ESP-NOW; the CoreS3 keeps riding train A with
+its own IMU and tracks **both** on one shared map (`Fleet` in `lib/tracking`:
+one `TrackLayout`, a `Pipeline` per train; a lap found by either train
+teaches both). The node runs no tracking, only `src/node/`. Written and
+host-tested, **not run on hardware yet** (the StickS3 had not arrived).
+
+- **Build:** `pio run -e sticks3` (generic `esp32-s3-devkitc-1` board with the
+  StickS3's 8 MB flash; PlatformIO's espressif32 6.9.0 has no StickS3 board;
+  PSRAM left off; M5Unified detects the StickS3 itself).
+- **First flash (USB):** plug it in and `pio run -e sticks3 -t upload` (native USB:
+  esptool resets it by itself); if no port shows up, put it into download mode the
+  way M5Stack documents for the StickS3 (power button held ~2 s; not verified
+  here) and retry. `pio device monitor` for the console.
+- **OTA:** hold button A (M5Unified's BtnA, GPIO11, the front one) for 1.2 s, the node joins the
+  Wi-Fi from `include/secrets.h` and shows `esplego-node-<mac4>.local`;
+  `pio run -e sticks3-ota -t upload --upload-port esplego-node-<mac4>.local`
+  (password: `OTA_PASSWORD`, as for the tracker). A click on A ends it.
+- **secrets.h** (see `secrets.h.example`; everything optional): `NODE_ID`
+  (default 1 = train B), `COORD_MAC` (the CoreS3's Wi-Fi MAC), and the Wi-Fi
+  and OTA defines the tracker uses. The node builds without any of them.
+- **Pairing:** the CoreS3 broadcasts a beacon every second. The node finds the
+  AP's channel by a directed scan for `WIFI_SSID` (works for a hidden SSID) or,
+  without credentials, by hopping channels 1..13 until it hears the beacon; the
+  CoreS3 is the sender of the first beacon (kept in NVS) unless `COORD_MAC` is
+  set. Hold button A while powering up to forget the pairing. The CoreS3
+  accepts node 1 from the first MAC it hears (another one only after 30 s of
+  silence). The node does not associate with the AP (only the channel matters).
+- **Streaming:** BMI270 at 200 Hz, +-2000 dps, +-8 g (same registers as the
+  CoreS3), 8 samples per packet, each packet repeats the previous batch (one
+  lost packet costs nothing), about 25 packets/s of 243 bytes. `NodeStatus`
+  every second: battery, rate, dropped/overflow counters, charging, and the
+  stillness calibration (gyro bias, gravity) taken in the first still second
+  after boot, which the CoreS3 applies to train B (it also calibrates itself
+  from the stream).
+- **Display:** off (heat shows up as gyro drift); a click on A shows the
+  status for 5 s (battery, link, rate, drops, calibration). CPU 80 MHz.
+- **Battery:** the 250 mAh cell: runtime unmeasured (80 MHz CPU, Wi-Fi radio on, display off; expect hours, not days). The node
+  goes to deep sleep after 3 minutes standing still (not on the charger) or on
+  a 1.5 s hold of button B (GPIO12); button A wakes it (a normal boot, calibrating again: put
+  it down still). The PMIC keeps the cell charging over USB-C; the INFO screen
+  shows its voltage.
+- **On the CoreS3:** MAP draws train B in magenta with a "B" and a legend entry
+  ("B off" in grey when no packet arrived for 2 s). The **INFO** screen (8th tab)
+  shows `feed()` mean/max microseconds per train (the Phase 0 CPU numbers), the
+  node link (packets/s, lost batches, recovered, restarts) and the node's
+  battery; its hub number for train B (`drive_hub_b`, NVS) can be set there.
+  Speed control (AUTO, stops, the drive strip) is still train A's only: driving
+  train B from the CoreS3 is the next step. If the node reboots, train B restarts
+  (its map position is lost, the shared layout stays).
+- **Recordings:** train B goes into the same `run_NNN.csv` as `#b,<same columns
+  as a row>` lines (B's samples on the same clock as A's) and a `#calb,...`
+  line next to `#cal`. Old readers skip them as comments (the web UI's
+  replay and `replay_csv` read a file as train A alone); `replay_csv_fleet`
+  and the device's replay feed both trains. A parallel file would need
+  a second writer in the SD task and keep the pair in sync, the tag costs
+  neither.
+- **/api/state** keeps every field and adds `trains`: `[{"id":"A","online",
+  "on","unsure","x","y","hdg","sure","stationary","speed","heading","route",
+  "hubNo","batteryMv"}, {"id":"B",...}]` (display frame of `/api/geometry`,
+  which is unchanged).
+
 ## What is where
 
 - `lib/tracking/` pure C++17, no Arduino: `yaw_filter` (bias calibration while
@@ -182,18 +246,20 @@ Only while the locator is sure.
   below), `track_map` (that lap as track pieces for MAP), `track_layout` (every lap
   found, combined into one layout where they share curves), `track_graph` (that
   layout as switches and the runs of track between them), `pipeline` (the chain of them, used for live **and** replay),
-  `spsc_ring`. Unit-tested on the host with simulated ovals, the recorded
+  `fleet` (two trains on one layout), `spsc_ring`. Unit-tested on the host with simulated ovals, the recorded
   runs, and a geometric car simulation (`test/test_tracking/car_sim.h`: track
   pieces, a car with two bogies 12 cm apart, the gyro reading the body's
   heading; it reproduces runs 18/19 through the switch to ~1 deg and covers
   the figure 8 with two switches).
+- `lib/node/` the node's pure parts (batching, stillness calibration, sleep clock), `src/node/` its
+  firmware (env `sticks3`), `src/nodes` the CoreS3's receiver for train B.
 - `src/imu_task` BMI270 sampling at 200 Hz in its own task; `src/sdlog` CSV
   recording and replay; `src/ui` the screens; `src/settings` NVS-stored thresholds; `src/net` Wi-Fi + OTA
   (ESP-NOW reporting to the controller comes here in phase 4).
 
 ## Screens
 
-Seven buttons along the bottom edge (AUTO: see Driving the train above).
+Eight buttons along the bottom edge (AUTO: see Driving the train above; INFO: see Second train).
 
 - **LIVE** yaw-rate graph of the last 10 s with the curve enter/exit
   thresholds (red dashed), heading as a compass needle plus number, current
