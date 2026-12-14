@@ -27,10 +27,11 @@ public interface IDevice
     Task<string?> GetStateAsync(CancellationToken ct);
     Task<string?> GetGeometryAsync(CancellationToken ct);
     Task<DeviceReply> CommandAsync(string line, CancellationToken ct);
-    Task<IReadOnlyList<DeviceFile>?> ListAsync(CancellationToken ct);
+    // wake: false for background requests (recording sync), which must not keep the CoreS3 awake.
+    Task<IReadOnlyList<DeviceFile>?> ListAsync(CancellationToken ct, bool wake = true);
     /// <summary>Streams a finished recording into <paramref name="dest"/>; false if the device did not deliver all of it.</summary>
-    Task<bool> DownloadAsync(string name, Stream dest, CancellationToken ct);
-    Task<string?> GetLayoutAsync(CancellationToken ct);
+    Task<bool> DownloadAsync(string name, Stream dest, CancellationToken ct, bool wake = true);
+    Task<string?> GetLayoutAsync(CancellationToken ct, bool wake = true);
     Task<DeviceReply> PutLayoutAsync(string text, CancellationToken ct);
     Task<bool> DeleteAsync(string name, CancellationToken ct);
 }
@@ -41,11 +42,21 @@ public sealed class DeviceClient(HttpClient http, Microsoft.Extensions.Options.I
 {
     private readonly string _token = options.Value.Token;
 
-    private async Task<string?> GetTextAsync(string path, CancellationToken ct)
+    // The CoreS3 counts every request as activity (no standby for 10 s) unless it says X-No-Wake:
+    // a sync every 60 s would otherwise keep it awake until its battery is empty.
+    private static HttpRequestMessage Get(string path, bool wake)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, path);
+        if (!wake) req.Headers.Add("X-No-Wake", "1");
+        return req;
+    }
+
+    private async Task<string?> GetTextAsync(string path, CancellationToken ct, bool wake = true)
     {
         try
         {
-            using var r = await http.GetAsync(path, ct);
+            using var req = Get(path, wake);
+            using var r = await http.SendAsync(req, ct);
             return r.IsSuccessStatusCode ? await r.Content.ReadAsStringAsync(ct) : null;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException && !ct.IsCancellationRequested)
@@ -56,7 +67,7 @@ public sealed class DeviceClient(HttpClient http, Microsoft.Extensions.Options.I
 
     public Task<string?> GetStateAsync(CancellationToken ct) => GetTextAsync("/api/state", ct);
     public Task<string?> GetGeometryAsync(CancellationToken ct) => GetTextAsync("/api/geometry", ct);
-    public Task<string?> GetLayoutAsync(CancellationToken ct) => GetTextAsync("/layout.txt", ct);
+    public Task<string?> GetLayoutAsync(CancellationToken ct, bool wake = true) => GetTextAsync("/layout.txt", ct, wake);
 
     private async Task<DeviceReply> SendAsync(HttpMethod method, string path, string body, CancellationToken ct)
     {
@@ -80,9 +91,9 @@ public sealed class DeviceClient(HttpClient http, Microsoft.Extensions.Options.I
     public Task<DeviceReply> CommandAsync(string line, CancellationToken ct) => SendAsync(HttpMethod.Post, "/api/cmd", line, ct);
     public Task<DeviceReply> PutLayoutAsync(string text, CancellationToken ct) => SendAsync(HttpMethod.Put, "/layout.txt", text, ct);
 
-    public async Task<IReadOnlyList<DeviceFile>?> ListAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<DeviceFile>?> ListAsync(CancellationToken ct, bool wake = true)
     {
-        var t = await GetTextAsync("/list.txt", ct);
+        var t = await GetTextAsync("/list.txt", ct, wake);
         return t == null ? null : ParseList(t);
     }
 
@@ -98,11 +109,12 @@ public sealed class DeviceClient(HttpClient http, Microsoft.Extensions.Options.I
         return list;
     }
 
-    public async Task<bool> DownloadAsync(string name, Stream dest, CancellationToken ct)
+    public async Task<bool> DownloadAsync(string name, Stream dest, CancellationToken ct, bool wake = true)
     {
         try
         {
-            using var r = await http.GetAsync("/" + name, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var req = Get("/" + name, wake);
+            using var r = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!r.IsSuccessStatusCode) return false;
             var expected = r.Content.Headers.ContentLength;
             await using var s = await r.Content.ReadAsStreamAsync(ct);

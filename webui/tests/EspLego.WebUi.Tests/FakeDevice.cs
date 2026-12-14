@@ -17,7 +17,7 @@ public sealed class FakeDevice : IDevice
 
     public Task<string?> GetStateAsync(CancellationToken ct) { StateReads++; return Task.FromResult(Online ? State : null); }
     public Task<string?> GetGeometryAsync(CancellationToken ct) => Task.FromResult(Online ? Geometry : null);
-    public Task<string?> GetLayoutAsync(CancellationToken ct) => Task.FromResult(Online ? Layout : null);
+    public Task<string?> GetLayoutAsync(CancellationToken ct, bool wake = true) => Task.FromResult(Online ? Layout : null);
 
     public Task<DeviceReply> CommandAsync(string line, CancellationToken ct)
     {
@@ -32,10 +32,10 @@ public sealed class FakeDevice : IDevice
         return Task.FromResult(new DeviceReply(202, "queued"));
     }
 
-    public Task<IReadOnlyList<DeviceFile>?> ListAsync(CancellationToken ct) =>
+    public Task<IReadOnlyList<DeviceFile>?> ListAsync(CancellationToken ct, bool wake = true) =>
         Task.FromResult<IReadOnlyList<DeviceFile>?>(Online ? Files.Select(f => new DeviceFile(f.Key, f.Value.Length)).ToList() : null);
 
-    public async Task<bool> DownloadAsync(string name, Stream dest, CancellationToken ct)
+    public async Task<bool> DownloadAsync(string name, Stream dest, CancellationToken ct, bool wake = true)
     {
         if (!Online || !Files.TryGetValue(name, out var b)) return false;
         if (FailDownloads) { await dest.WriteAsync(b.AsMemory(0, b.Length / 2), ct); return false; }  // cut off halfway

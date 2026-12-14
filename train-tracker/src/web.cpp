@@ -34,9 +34,22 @@ struct Lock {
   ~Lock() { sdlog::bus_unlock(); }
 };
 
-struct Busy {  // marks a request in progress for standby
-  Busy() { g_in_request = true; g_last_ms = millis(); }
-  ~Busy() { g_last_ms = millis(); g_in_request = false; }
+// Marks a request in progress for standby: activity for kBusyMs after it. Not for requests with
+// "X-No-Wake" (the web UI's background recording sync, every 60 s): those kept the CoreS3 from
+// ever sleeping until its battery was empty.
+struct Busy {
+  const bool wake;
+  Busy() : wake(!g_srv->hasHeader("X-No-Wake")) {
+    if (wake) {
+      g_in_request = true;
+      g_last_ms = millis();
+    }
+  }
+  ~Busy() {
+    if (!wake) return;
+    g_last_ms = millis();
+    g_in_request = false;
+  }
 };
 
 // Only plain "run_NNN.csv" names: no paths, nothing outside the recordings.
@@ -264,8 +277,8 @@ void begin() {
   g_srv->on("/api/geometry", HTTP_GET, handle_api_geometry);
   g_srv->on("/api/cmd", HTTP_POST, handle_api_cmd);
   g_srv->on("/layout.txt", HTTP_PUT, handle_layout_put);
-  const char* headers[] = {"X-Token"};
-  g_srv->collectHeaders(headers, 1);
+  const char* headers[] = {"X-Token", "X-No-Wake"};
+  g_srv->collectHeaders(headers, 2);
   g_srv->onNotFound([] {
     if (g_srv->method() == HTTP_GET) handle_file();
     else g_srv->send(404, "text/plain", "not found\n");
