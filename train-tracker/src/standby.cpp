@@ -26,12 +26,13 @@ RTC_DATA_ATTR bool g_off_timer_armed = false;
 
 uint32_t g_last_active = 0;
 
-void message(const char* line1, const char* line2) {
+void message(const char* line1, const char* line2, uint16_t color = TFT_WHITE) {
   sdlog::bus_lock();  // the LCD shares its SPI pins with the SD card
+  M5.Display.setBrightness(160);  // also when dimmed, or right after boot
   M5.Display.fillScreen(TFT_BLACK);
   M5.Display.setTextDatum(middle_center);
   M5.Display.setFont(&fonts::Font4);
-  M5.Display.setTextColor(TFT_WHITE);
+  M5.Display.setTextColor(color);
   M5.Display.drawString(line1, 160, 100);
   M5.Display.setFont(&fonts::Font2);
   M5.Display.setTextColor(TFT_LIGHTGREY);
@@ -46,6 +47,18 @@ void power_off(const char* why) {
   if (sdlog::recording()) sdlog::stop_recording();
   message("Switching off", "press the power button to turn on");
   delay(1500);  // let the SD task close the file, let the user read it
+  M5.Power.powerOff();
+}
+
+// Battery empty: say so (it switches off right after the power button, which
+// otherwise looks like a fault), long enough to read.
+void battery_off() {
+  Serial.printf("standby: power off (battery empty, %d %%)\n", power::level());
+  if (sdlog::recording()) sdlog::stop_recording();
+  char b[48];
+  snprintf(b, sizeof b, "Battery empty (%d %%)", power::level());
+  message(b, "charge via USB-C, then press power", TFT_RED);
+  delay(4000);
   M5.Power.powerOff();
 }
 
@@ -98,7 +111,7 @@ void loop() {
   const uint32_t now = millis();
   if (g_last_active == 0 || active()) g_last_active = now;
 
-  if (power::low() && power::level() <= kCriticalPct) power_off("battery empty");
+  if (power::low() && power::level() <= kCriticalPct) battery_off();
 
   // Before the first stationary calibration stationary() is false = active,
   // so a freshly booted device never sleeps before it has settled.
