@@ -111,6 +111,7 @@ public class LiveTests
             Assert.Equal(dev.State, await sub.Reader.ReadAsync(cts.Token));
             await Task.Delay(700);
             Assert.True(dev.StateReads >= 3);
+            Assert.Equal(0, dev.WakeReads);  // watching doesn't keep the CoreS3 awake
         }
         await Task.Delay(400);  // the in-flight poll finishes
         var after = dev.StateReads;
@@ -231,6 +232,18 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await c.GetAsync("/api/geometry")).StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await c.PostAsync("/api/cmd", Plain("stop"))).StatusCode);
         _f.Device.Online = true;
+    }
+
+    [Fact]
+    public async Task Reading_state_and_geometry_does_not_wake_the_device_but_interaction_does()
+    {
+        var c = _f.CreateClient();
+        var before = _f.Device.WakeReads;
+        await c.GetStringAsync("/api/state");
+        await c.GetStringAsync("/api/geometry");
+        Assert.Equal(before, _f.Device.WakeReads);
+        Assert.Equal(HttpStatusCode.NoContent, (await c.PostAsync("/api/wake", null)).StatusCode);
+        Assert.Equal(before + 1, _f.Device.WakeReads);
     }
 
     [Fact]

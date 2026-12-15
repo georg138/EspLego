@@ -15,8 +15,9 @@ public sealed class FakeDevice : IDevice
     public bool FailDownloads;
     public List<string> Deleted = new();
 
-    public Task<string?> GetStateAsync(CancellationToken ct) { StateReads++; return Task.FromResult(Online ? State : null); }
-    public Task<string?> GetGeometryAsync(CancellationToken ct) => Task.FromResult(Online ? Geometry : null);
+    public int WakeReads;
+    public Task<string?> GetStateAsync(CancellationToken ct, bool wake = true) { StateReads++; if (wake) WakeReads++; return Task.FromResult(Online ? State : null); }
+    public Task<string?> GetGeometryAsync(CancellationToken ct, bool wake = true) => Task.FromResult(Online ? Geometry : null);
     public Task<string?> GetLayoutAsync(CancellationToken ct, bool wake = true) => Task.FromResult(Online ? Layout : null);
 
     public Task<DeviceReply> CommandAsync(string line, CancellationToken ct)

@@ -81,7 +81,7 @@ public sealed class LivePoller(IDevice device, LiveHub hub) : BackgroundService
             await hub.WaitForSubscriberAsync(stop);
             while (hub.Count > 0 && !stop.IsCancellationRequested)
             {
-                var s = await device.GetStateAsync(stop);
+                var s = await device.GetStateAsync(stop, wake: false);  // watching is not using
                 hub.Publish(s ?? LiveHub.Offline);
                 await Task.Delay(s == null ? OfflineRetry : Interval, stop);
             }

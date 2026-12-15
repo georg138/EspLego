@@ -24,8 +24,8 @@ public sealed record DeviceReply(int Status, string Body)
 /// not answer (asleep or off): that is normal, not an error.</summary>
 public interface IDevice
 {
-    Task<string?> GetStateAsync(CancellationToken ct);
-    Task<string?> GetGeometryAsync(CancellationToken ct);
+    Task<string?> GetStateAsync(CancellationToken ct, bool wake = true);
+    Task<string?> GetGeometryAsync(CancellationToken ct, bool wake = true);
     Task<DeviceReply> CommandAsync(string line, CancellationToken ct);
     // wake: false for background requests (recording sync), which must not keep the CoreS3 awake.
     Task<IReadOnlyList<DeviceFile>?> ListAsync(CancellationToken ct, bool wake = true);
@@ -42,8 +42,10 @@ public sealed class DeviceClient(HttpClient http, Microsoft.Extensions.Options.I
 {
     private readonly string _token = options.Value.Token;
 
-    // The CoreS3 counts every request as activity (no standby for 10 s) unless it says X-No-Wake:
-    // a sync every 60 s would otherwise keep it awake until its battery is empty.
+    // The CoreS3 counts every request as activity (no standby for 10 s) unless it says X-No-Wake.
+    // Only what the user does may keep it awake (commands, POST /api/wake on interaction); the
+    // live poll, geometry reads and the recording sync must not, or an open tab or the 60 s sync
+    // keeps it awake until its battery is empty.
     private static HttpRequestMessage Get(string path, bool wake)
     {
         var req = new HttpRequestMessage(HttpMethod.Get, path);
@@ -65,8 +67,8 @@ public sealed class DeviceClient(HttpClient http, Microsoft.Extensions.Options.I
         }
     }
 
-    public Task<string?> GetStateAsync(CancellationToken ct) => GetTextAsync("/api/state", ct);
-    public Task<string?> GetGeometryAsync(CancellationToken ct) => GetTextAsync("/api/geometry", ct);
+    public Task<string?> GetStateAsync(CancellationToken ct, bool wake = true) => GetTextAsync("/api/state", ct, wake);
+    public Task<string?> GetGeometryAsync(CancellationToken ct, bool wake = true) => GetTextAsync("/api/geometry", ct, wake);
     public Task<string?> GetLayoutAsync(CancellationToken ct, bool wake = true) => GetTextAsync("/layout.txt", ct, wake);
 
     private async Task<DeviceReply> SendAsync(HttpMethod method, string path, string body, CancellationToken ct)

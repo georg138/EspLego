@@ -54,14 +54,17 @@ public static class Api
         // ---- proxy to the device (the browser never talks to it) ----
         app.MapGet("/api/state", async (LiveHub hub, IDevice dev, CancellationToken ct) =>
         {
-            var s = hub.Latest ?? await dev.GetStateAsync(ct);
+            var s = hub.Latest ?? await dev.GetStateAsync(ct, wake: false);
             return s == null || s == LiveHub.Offline ? Offline() : Results.Text(s, "application/json");
         });
         app.MapGet("/api/geometry", async (IDevice dev, CancellationToken ct) =>
         {
-            var g = await dev.GetGeometryAsync(ct);
+            var g = await dev.GetGeometryAsync(ct, wake: false);
             return g == null ? Offline() : Results.Text(g, "application/json");
         });
+        // The user did something in the page (throttled by the frontend): keep the CoreS3 awake.
+        app.MapPost("/api/wake", async (IDevice dev, CancellationToken ct) =>
+            await dev.GetStateAsync(ct, wake: true) == null ? Offline() : Results.NoContent());
         app.MapPost("/api/cmd", async (HttpRequest req, IDevice dev, CancellationToken ct) =>
         {
             var line = (await BodyAsync(req)).Trim();

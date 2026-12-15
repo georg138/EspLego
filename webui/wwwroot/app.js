@@ -383,3 +383,15 @@ $('#rp-play').onclick = () => {
   }, 50);
 };
 $('#rp-slider').oninput = e => { stopPlay(); seek(Number(e.target.value)); };
+
+// Keep the CoreS3 awake only while the user does something here: the live view itself reads
+// with X-No-Wake, so an open but unused tab lets it go to standby. At most every 20 s.
+let lastWake = 0;
+function userActive() {
+  const now = Date.now();
+  if (now - lastWake < 20000) return;
+  lastWake = now;
+  fetch('/api/wake', { method: 'POST' }).catch(() => {});
+}
+for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart'])
+  window.addEventListener(ev, userActive, { passive: true, capture: true });
