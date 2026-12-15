@@ -2,7 +2,8 @@ name: webui
 
 on:
   push:
-    branches: [main]
+    # train-tracking too, until it is merged: the homelab deploys :latest from it
+    branches: [main, train-tracking]
     paths:
       - "webui/**"
       - "train-tracker/lib/tracking/**"
@@ -67,7 +68,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref_name == 'main' || github.ref_name == 'train-tracking' }}
             type=sha
 
       - uses: docker/setup-buildx-action@v3
