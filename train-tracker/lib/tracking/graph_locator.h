@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "loop_path.h"
 #include "track_graph.h"
 
 namespace tracking {
@@ -48,10 +49,16 @@ class GraphLocator {
     // hypotheses everywhere too (the right one may have been pruned early).
     float unsure_s = 3.0f;
     float apart_cm = 40.0f;       // other good hypotheses farther away: unsure
+    // On a loop: while the best's rms error is above refine_err_deg, the same place with its
+    // heading offset +-refine_deg and half of it is tried along, every refine_s. A lock made
+    // in a curve can settle ~15 deg off and stay (8-12 cm along the curves).
+    float refine_err_deg = 10.0f, refine_deg = 12.0f, refine_s = 3.0f;
+    float off_s = 0.4f;           // off_loop(): the other branch fits better this long
   };
   struct Hyp {
     int seg = 0, dir = 1;
     float s = 0, offset = 0, speed = 0, cost = 0, age = 0;
+    bool off = false;  // left the loop given by set_loop() at a switch
   };
 
   void set_params(const Params& p) { p_ = p; }
@@ -68,6 +75,23 @@ class GraphLocator {
   // offset still holds (the gyro turned along), so only places facing that way are tried
   // first: an oval's two halves stay apart.
   void lose();
+
+  // Every closed way round the graph, each direction its own (at most max).
+  std::vector<LoopPath> loops(size_t max = 32) const;
+  // The train keeps to this loop (its switches are never thrown): it is only
+  // looked for there, going that way. nullptr: anywhere again. A new graph
+  // drops it. The other branches at its switches are still followed, apart
+  // from the rest, to notice a train that took one: off_loop().
+  void set_loop(const LoopPath* loop);
+  const LoopPath& loop() const { return loop_; }
+  bool on_loop() const { return loop_.valid(); }
+  // Sure evidence that the train left the loop at a switch: that branch fits
+  // its heading, the loop does not. Stays until set_loop() / lose().
+  bool off_loop() const { return off_loop_; }
+  // The best place as a position on the loop (cm); false without one.
+  bool loop_pos(float* cm) const;
+  // The best place: its segment and direction (LoopPath::find).
+  bool best_seg(int* seg, int* dir) const;
 
   bool valid() const { return !hyp_.empty(); }
   bool sure() const { return sure_; }
@@ -113,6 +137,7 @@ class GraphLocator {
   void next(int from, int node, std::vector<std::pair<int, int>>* out) const;  // (seg, dir)
   void seed(float heading_deg, bool near_last, bool keep = false);
   void prune();
+  bool allowed(int seg, int dir) const { return !loop_.valid() || loop_.find(seg, dir) >= 0; }
 
   Params p_;
   std::vector<Seg> seg_;
@@ -125,6 +150,10 @@ class GraphLocator {
   bool lost_ = false, lost_offset_ok_ = false;  // lose()
   float lost_for_ = 0;
   float unsure_for_ = 0;
+  LoopPath loop_;
+  bool off_loop_ = false;
+  float off_for_ = 0;
+  float refine_in_ = 0;
 };
 
 }  // namespace tracking

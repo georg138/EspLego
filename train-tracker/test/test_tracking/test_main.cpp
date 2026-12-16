@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "car_sim.h"
+#include "zones.h"
 #include "feed_stats.h"
 #include "fleet.h"
 #include "lap_finder.h"
@@ -2276,6 +2277,165 @@ void test_feed_stats() {
   TEST_ASSERT_EQUAL_FLOAT(0, s.mean());
 }
 
+// ---------------- loops and crossing zones ----------------
+
+// The loop of `g` through this exit of its switches: 2 the upper loop of the
+// figure 8, 1 the lower one; `first` is the switch it enters the zone by.
+static const LoopPath* loop_by_exit(const std::vector<LoopPath>& ls, int port, int in_sw) {
+  for (const auto& l : ls) {
+    bool hit = false;
+    for (const auto& s : l.steps)
+      if (s.sw == in_sw && s.in == in_sw * 3 + port) hit = true;
+    if (hit) return &l;
+  }
+  return nullptr;
+}
+
+void test_loops_and_zone_of_figure8() {
+  Pipeline p;
+  std::vector<Segment> v;
+  replay_into(p, "run_022.csv", &v);
+  const auto ls = p.gloc.loops();
+  TEST_ASSERT_EQUAL_INT(4, int(ls.size()));  // two loops, two directions
+  const LoopPath *up = loop_by_exit(ls, 2, 0), *low = loop_by_exit(ls, 1, 1);
+  TEST_ASSERT_TRUE(up && low);
+  for (const LoopPath* l : {up, low}) {
+    TEST_ASSERT_EQUAL_INT(4, int(l->steps.size()));  // run, switch, joint, switch
+    for (const auto& s : l->steps)
+      TEST_ASSERT_TRUE(s.in >= 0 && s.out >= 0);
+  }
+  const coord::ZoneMap z = coord::find_zones({*up, *low}, 50);
+  TEST_ASSERT_EQUAL_INT(-1, z.no_room);
+  TEST_ASSERT_EQUAL_INT(1, z.zones);
+  for (int i = 0; i < 2; i++) {
+    TEST_ASSERT_EQUAL_INT(1, int(z.pass[i].size()));
+    const auto& q = z.pass[i][0];
+    printf("zone on loop %d (%.0f cm): %.0f..%.0f, in sw%d port %d, out sw%d port %d\n", i,
+           i ? low->len : up->len, q.in, q.out, q.in_node / 3, q.in_node % 3, q.out_node / 3,
+           q.out_node % 3);
+    TEST_ASSERT_FLOAT_WITHIN(8.0f, 54.0f, q.out - q.in);  // two switches, no more
+    TEST_ASSERT_EQUAL_INT(i ? 1 : 2, q.in_node % 3);      // in and out by the exits
+    TEST_ASSERT_EQUAL_INT(i ? 1 : 2, q.out_node % 3);
+    TEST_ASSERT_EQUAL_INT(i, q.in_node / 3);  // entered from opposite ends
+  }
+  // the same loop twice shares everything: they cannot run together
+  TEST_ASSERT_TRUE(coord::find_zones({*up, *up}, 50).no_room >= 0);
+}
+
+// A train kept to one loop of the figure 8: always found there; and when a
+// switch sends it onto the other loop, noticed.
+static void run_on_loop(bool upper, bool wrong, double* sure, double* off_cm) {
+  const TrackPath U = fig8_upper(), D = fig8_lower();
+  auto len = [](const TrackPath& t) {
+    double L = 0;
+    for (const auto& g : t.segs) L += std::ceil(g.len_cm / 0.1 - 1e-9) * 0.1;
+    return L;
+  };
+  const TrackPath &own = upper ? U : D, &other = upper ? D : U;
+  TrackPath t;
+  for (int i = 0; i < 4; i++) t.then(U).then(D);
+  const double learned = 4 * (len(U) + len(D));
+  for (int i = 0; i < 6; i++) t.then(own);
+  const double left = learned + 6 * len(own);
+  if (wrong) t.then(other);
+  t.straight(3);
+  Pipeline p;
+  sim_pipeline(p);
+  GraphLocator::Params gp;
+  gp.straight_factor = 1.0f;
+  p.gloc.set_params(gp);
+  CarSim c;
+  long n = 0, ok = 0;
+  *off_cm = -1;
+  bool early = false;
+  c.ride(p, t, 3.0f, [&](const Pipeline& q) {
+    Pipeline& w = const_cast<Pipeline&>(q);
+    if (c.s_now < learned + 200) return;
+    if (!q.gloc.on_loop()) {
+      w.set_frozen(true);
+      int seg, dir;
+      if (!q.gloc.best_seg(&seg, &dir)) return;
+      for (const auto& l : q.gloc.loops())
+        if (l.find(seg, dir) >= 0) w.gloc.set_loop(&l);
+      return;
+    }
+    if (c.s_now < left) {
+      ++n;
+      ok += q.gloc.sure();
+      early = early || q.gloc.off_loop();
+    } else if (q.gloc.off_loop() && *off_cm < 0) {
+      *off_cm = c.s_now - left;
+    }
+  });
+  TEST_ASSERT_TRUE(n > 0);
+  TEST_ASSERT_FALSE(early);
+  *sure = double(ok) / n;
+}
+
+void test_locator_keeps_to_loop() {
+  for (bool upper : {true, false}) {
+    double sure, off, sure2, off2;
+    run_on_loop(upper, true, &sure, &off);
+    run_on_loop(upper, false, &sure2, &off2);
+    printf("kept to the %s loop: sure %.1f %%, wrong branch noticed %.0f cm behind the zone's start\n",
+           upper ? "upper" : "lower", 100 * sure, off);
+    TEST_ASSERT_TRUE(sure > 0.99 && sure2 > 0.99);
+    TEST_ASSERT_TRUE(off > 0 && off < 170);
+    TEST_ASSERT_TRUE(off2 < 0);
+  }
+}
+
+// The same on real runs: run 33 drives the upper loop only (saved layout of
+// run 22, kept to that loop); run 22 itself leaves the upper loop.
+void test_recorded_runs_on_loop() {
+  std::string layout;
+  {
+    Pipeline p;
+    std::vector<Segment> v;
+    replay_into(p, "run_022.csv", &v);
+    layout = p.save_layout();
+  }
+  for (const char* run : {"run_033.csv", "run_022.csv"}) {
+    Pipeline p;
+    TEST_ASSERT_TRUE(p.load_layout(layout));
+    p.set_frozen(true);
+    {  // the speed model is known by then, as on the device
+      Pipeline q;
+      std::vector<Segment> u;
+      replay_into(q, "run_033.csv", &u);
+      p.speed.load(q.speed.save().c_str());
+    }
+    long n = 0, ok = 0;
+    double off_s = -1, set_s = -1, since = -1;  // sure in a row since
+    std::vector<Segment> v;
+    replay_into(p, run, &v, [&](const Pipeline& q) {
+      Pipeline& w = const_cast<Pipeline&>(q);
+      const double t = q.last_t_us() / 1e6 - 1.5;
+      if (!q.gloc.on_loop()) {
+        int seg, dir;
+        if (!q.gloc.sure() || q.yaw.stationary()) since = -1;
+        else if (since < 0) since = t;
+        if (since < 0 || t - since < 4) return;
+        if (q.gloc.best_run() < 0 || !q.gloc.best_seg(&seg, &dir)) return;
+        int hits = 0;
+        LoopPath l;
+        for (const auto& x : q.gloc.loops())
+          if (x.find(seg, dir) >= 0) ++hits, l = x;
+        if (hits == 1) w.gloc.set_loop(&l), set_s = t;
+        return;
+      }
+      if (off_s < 0) ++n, ok += q.gloc.sure();
+      if (q.gloc.off_loop() && off_s < 0) off_s = t;
+    });
+    printf("%s kept to its loop from %.1f s: sure %.1f %%, off the loop at %.1f s\n", run, set_s,
+           n ? 100.0 * ok / n : 0.0, off_s);
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_TRUE(ok > n * 9 / 10);
+    if (run[5] == '3') TEST_ASSERT_TRUE(off_s < 0);
+    else TEST_ASSERT_TRUE(off_s > 0);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_bias_calibrated_while_parked);
@@ -2345,5 +2505,8 @@ int main() {
   RUN_TEST(test_fleet_save_load_reset);
   RUN_TEST(test_replay_csv_with_train_b);
   RUN_TEST(test_feed_stats);
+  RUN_TEST(test_loops_and_zone_of_figure8);
+  RUN_TEST(test_locator_keeps_to_loop);
+  RUN_TEST(test_recorded_runs_on_loop);
   return UNITY_END();
 }
