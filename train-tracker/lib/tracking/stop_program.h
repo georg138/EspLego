@@ -16,6 +16,15 @@ struct StopRules {
 // Where the stops are, seen from the train (Pipeline implements it). Keys:
 // kStationKey, or a switch end's node (switch * 3 + port, port 0 = points).
 constexpr int kStationKey = 1000;
+constexpr int kGateKey = 1001;
+
+// A stop without a waiting time, from outside (coord::Crossing: the place to
+// wait before a crossing): stands there for as long as it is on.
+struct GateStop {
+  bool on = false;
+  float d = 0;  // cm ahead; < 0: overrun
+};
+
 class StopSource {
  public:
   virtual ~StopSource() = default;
@@ -23,6 +32,8 @@ class StopSource {
   virtual bool next_stop(const StopRules& r, int skip_key, float* d, int* key) const = 0;
   // The signed distance to that stop (- just passed), if it is still there.
   virtual bool stop_distance(const StopRules& r, int key, float* d) const = 0;
+  // The train's speed (cm/s), 0 = not known.
+  virtual float speed_cms() const { return 0; }
 };
 
 // AUTO with stops: picks the next stop, drives the StationStop towards it
@@ -34,7 +45,8 @@ class StopProgram {
   float rearm_cm = 40.0f;
 
   void reset();
-  int update(float dt, const StopSource& src, const StopRules& r, bool stationary, int cruise);
+  int update(float dt, const StopSource& src, const StopRules& r, bool stationary, int cruise,
+             const GateStop& gate = GateStop());
 
   const StationStop& stop() const { return st_; }
   StationStop& stop() { return st_; }

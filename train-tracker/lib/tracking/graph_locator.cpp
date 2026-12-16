@@ -28,6 +28,26 @@ void GraphLocator::reset() {
   loop_ = LoopPath();
   off_loop_ = false;
   off_for_ = 0;
+  place_.clear();
+  placed_ = false;
+}
+
+GraphLocator::Place GraphLocator::place_on(const LoopPath& l, float cm) {
+  cm = std::fmod(cm, l.len);
+  if (cm < 0) cm += l.len;
+  size_t i = 0;
+  while (i + 1 < l.steps.size() && l.steps[i + 1].at <= cm) ++i;
+  const auto& st = l.steps[i];
+  const float d = std::min(cm - st.at, st.len);
+  return {st.seg, st.dir, st.dir > 0 ? d : st.len - d};
+}
+
+void GraphLocator::place(const std::vector<Place>& at) {
+  place_ = at;
+  placed_ = true;
+  sure_ = false;
+  lost_ = false;
+  lost_for_ = unsure_for_ = 0;
 }
 
 std::vector<LoopPath> GraphLocator::loops(size_t max) const {
@@ -93,6 +113,8 @@ void GraphLocator::set_loop(const LoopPath* loop) {
   loop_ = loop ? *loop : LoopPath();
   off_loop_ = false;
   off_for_ = 0;
+  placed_ = false;
+  place_.clear();
   std::vector<Hyp> keep;
   for (Hyp h : hyp_) {
     h.off = false;
@@ -339,6 +361,24 @@ void GraphLocator::lose() {
 void GraphLocator::update(float dt, float heading, float speed, bool moving) {
   heading_ = heading;
   if (seg_.empty()) return;
+  if (!place_.empty()) {
+    hyp_.clear();
+    for (const Place& w : place_) {
+      if (w.seg < 0 || w.seg >= int(seg_.size()) || !allowed(w.seg, w.dir)) continue;
+      float x, y, h, k;
+      pose(seg_[w.seg], w.s, &x, &y, &h, &k);
+      Hyp hp;
+      hp.seg = w.seg;
+      hp.dir = w.dir;
+      hp.s = w.s;
+      hp.offset = wrap180(heading - (h + (w.dir < 0 ? 180 : 0)));
+      hp.speed = p_.default_speed;
+      hyp_.push_back(hp);
+    }
+    place_.clear();
+    need_seed_ = false;
+  }
+  if (hyp_.empty() && placed_ && !loop_.valid()) return;  // not where it was said to be
   if (need_seed_ || hyp_.empty()) {
     seed(heading, need_seed_ && seed_near_);
     need_seed_ = false;
@@ -415,7 +455,7 @@ void GraphLocator::update(float dt, float heading, float speed, bool moving) {
       ds = std::max(-lim, std::min(lim, ds));
       h.s = g.loop ? std::fmod(h.s + ds + g.len, g.len) : std::max(0.0f, std::min(g.len, h.s + ds));
     } else {
-      h.offset += (p_.offset_gain + p_.young_gain * std::exp(-h.age / p_.young_s)) * dt * e;
+      h.offset += ((loop_.valid() ? p_.loop_offset_gain : p_.offset_gain) + p_.young_gain * std::exp(-h.age / p_.young_s)) * dt * e;
     }
     h.cost = h.cost * (1 - dt / p_.tau_s) + e * e * dt;
     h.age += dt;
@@ -447,7 +487,8 @@ void GraphLocator::update(float dt, float heading, float speed, bool moving) {
   }
   // all far off for a while: the train is elsewhere, look everywhere again
   lost_for_ = rms > p_.lost_err_deg && b.age > p_.lost_s ? lost_for_ + dt : 0;
-  if (lost_for_ > p_.lost_s) {  // fresh ones everywhere, the old ones kept
+  const bool look = !placed_ || loop_.valid();
+  if (lost_for_ > p_.lost_s && look) {  // fresh ones everywhere, the old ones kept
     lost_for_ = 0;
     seed(heading, false, true);
     return;
@@ -463,16 +504,29 @@ void GraphLocator::update(float dt, float heading, float speed, bool moving) {
     }
   }
   bool alone = true;
-  const float r2 = p_.sure_ratio * p_.sure_ratio;
+  float rival = p_.sure_ratio * p_.sure_ratio * b.cost + 0.1f;  // the cost to beat
+  if (loop_.valid() || placed_)
+    rival = std::max(rival, (rms + p_.apart_deg) * (rms + p_.apart_deg) * p_.tau_s);
   for (size_t i = 1; i < hyp_.size() && alone; i++) {
-    if (hyp_[i].off || hyp_[i].cost > r2 * b.cost + 0.1f) break;
+    if (hyp_[i].off || hyp_[i].cost > rival) break;
     float x, y, h, k;
     pose(seg_[hyp_[i].seg], hyp_[i].s, &x, &y, &h, &k);
     if (std::hypot(x - bx, y - by) > p_.apart_cm) alone = false;
   }
   sure_ = b.age > 2.0f && rms < p_.sure_err_deg && alone && !off_loop_;
+  if (sure_ && loop_.valid()) {
+    // Found: it cannot jump. What fits elsewhere on the loop (an oval's other half, sooner or
+    // later) is dropped; a train really lost is looked for everywhere again (below).
+    std::vector<Hyp> keep;
+    for (const Hyp& h : hyp_) {
+      float x, y, hd, k;
+      pose(seg_[h.seg], h.s, &x, &y, &hd, &k);
+      if (h.off || std::hypot(x - bx, y - by) <= p_.apart_cm) keep.push_back(h);
+    }
+    hyp_.swap(keep);
+  }
   unsure_for_ = !sure_ && rms > p_.sure_err_deg ? unsure_for_ + dt : 0;
-  if (unsure_for_ > p_.unsure_s) {
+  if (unsure_for_ > p_.unsure_s && look) {
     unsure_for_ = 0;
     seed(heading, false, true);
   }
@@ -488,7 +542,7 @@ void GraphLocator::prune() {
     bool dup = false;
     for (const Hyp& k : keep)
       if (k.off == h.off && k.seg == h.seg && k.dir == h.dir && std::fabs(k.s - h.s) < 4.0f &&
-          (!loop_.valid() || std::fabs(wrap180(k.offset - h.offset)) < 3.0f)) {
+          ((!loop_.valid() && !placed_) || std::fabs(wrap180(k.offset - h.offset)) < 3.0f)) {
         dup = true;
         break;
       }
@@ -644,6 +698,13 @@ bool GraphLocator::distance_to_switch(float max_cm, bool split, bool trail, floa
   *d = found;
   *node = hit;
   return true;
+}
+
+float GraphLocator::best_curvature() const {
+  if (hyp_.empty()) return 0;
+  float x, y, h, k;
+  pose(seg_[hyp_[0].seg], hyp_[0].s, &x, &y, &h, &k);
+  return std::fabs(k);
 }
 
 int GraphLocator::best_run() const {

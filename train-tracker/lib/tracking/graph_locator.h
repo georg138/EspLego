@@ -52,7 +52,14 @@ class GraphLocator {
     // On a loop: while the best's rms error is above refine_err_deg, the same place with its
     // heading offset +-refine_deg and half of it is tried along, every refine_s. A lock made
     // in a curve can settle ~15 deg off and stay (8-12 cm along the curves).
+    // Straights, on a loop: no other track to mistake for it, so the offset follows faster. A
+    // loop turns one way only: 0.5 % of gyro scale error is ~0.2 deg/s there, and an offset
+    // that lags behind puts the train that far off in the curves.
+    float loop_offset_gain = 0.8f;
     float refine_err_deg = 10.0f, refine_deg = 12.0f, refine_s = 3.0f;
+    // Kept to a loop or placed: a look-alike elsewhere must fit worse by this much (rms),
+    // whatever the ratio. The two halves of an oval differ by noise only.
+    float apart_deg = 5.0f;
     float off_s = 0.4f;           // off_loop(): the other branch fits better this long
   };
   struct Hyp {
@@ -93,11 +100,23 @@ class GraphLocator {
   // The best place: its segment and direction (LoopPath::find).
   bool best_seg(int* seg, int* dir) const;
 
+  // The train is at one of these places (hand-placed there, or reckoned): only they are
+  // tried, with the heading as it is now. Until set_loop() nothing else is looked for.
+  struct Place {
+    int seg = 0, dir = 1;
+    float s = 0;
+  };
+  void place(const std::vector<Place>& at);
+  // The place on a loop at cm (wraps).
+  static Place place_on(const LoopPath& loop, float cm);
+
   bool valid() const { return !hyp_.empty(); }
   bool sure() const { return sure_; }
   // Best hypothesis: layout frame pose, and the run it is on (-1: in a switch).
   bool best(float* x, float* y, float* hdg) const;
   int best_run() const;
+  // The track's curvature at the best place (deg/cm, without sign); 0 on straights.
+  float best_curvature() const;
   // The best hypothesis's heading offset: gyro heading = track heading + this.
   float best_offset() const { return hyp_.empty() ? 0.0f : hyp_[0].offset; }
   // Is there track within max_cm of (x, y), running along hdg (either way,
@@ -151,6 +170,8 @@ class GraphLocator {
   float lost_for_ = 0;
   float unsure_for_ = 0;
   LoopPath loop_;
+  std::vector<Place> place_;  // place(): taken up with the next heading
+  bool placed_ = false;
   bool off_loop_ = false;
   float off_for_ = 0;
   float refine_in_ = 0;

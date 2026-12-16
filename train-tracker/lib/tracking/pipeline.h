@@ -106,6 +106,7 @@ class Pipeline : public StopSource {
   // the locator is sure.
   bool next_stop(const StopRules& r, int skip_key, float* d, int* key) const override;
   bool stop_distance(const StopRules& r, int key, float* d) const override;
+  float speed_cms() const override { return speed_from_drive() ? speed_now() : 0.0f; }
   // The train's speed in curves (cm/s), 0 until a curve showed it.
   float curve_speed() const { return curve_speed_cms_; }
   // The speed setting the hub runs at now (%: AUTO's target, else the
@@ -126,6 +127,9 @@ class Pipeline : public StopSource {
   bool drive_known() const { return drv_known_; }
   // The speed the locator uses now (cm/s, curves; x1.12 on straights).
   float speed_now() const;
+  // No samples for dt (a node's radio link): the model goes on alone; the distance (cm, as
+  // in curves) the train made by it.
+  float coast(float dt);
   bool speed_from_drive() const { return drv_known_ && speed.ready(); }
   SpeedModel speed;  // per train (hub): saved by the firmware
 
@@ -161,6 +165,10 @@ class Pipeline : public StopSource {
   float drv_x_ = 0;  // what the model runs on: the level, else |pct|
   int64_t drv_change_us_ = 0;  // when the setting (or knowing it) last changed
   uint32_t speed_learned_ = 0;
+  // Place sure: the radius of the curve being driven is the map's (measured, R40
+  // is read as R56 now and then: 40 % too fast, and the speed model creeps up).
+  float map_curv_ = 0;  // sum over the curve's samples, and how many
+  int map_curv_n_ = 0;
   void check_hand(float dt);
   bool motor_off_ = false;        // setting 0 and rolled to a stand since
   bool hand_moved_ = false;

@@ -1764,7 +1764,7 @@ void test_auto_stops_at_switch_simulated() {
   TEST_ASSERT_TRUE(a.accel < n.accel + 1.5);
   // by the last curve's speed alone the train runs on along the map while it stands
   TEST_ASSERT_TRUE(b.drift > 20);
-  for (double g : a.gaps) TEST_ASSERT_TRUE(g > 3 && g < 15);  // aim: 10 cm (gap_cm)
+  for (double g : a.gaps) TEST_ASSERT_TRUE(g > 5 && g < 17);  // aim: 10 cm (gap_cm)
 }
 
 // A hub as the controller reports it: min/max 10/70 % of a full 9 V, the

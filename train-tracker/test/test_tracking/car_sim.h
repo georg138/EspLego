@@ -62,11 +62,21 @@ struct CarSim {
   // `each`, if given, is called after every sample.
   void ride(tracking::Pipeline& p, const TrackPath& path, float park_s = 3.0f,
             const std::function<void(const tracking::Pipeline&)>& each = nullptr) {
-    struct Pose {
-      double x, y;
-    };
-    std::vector<Pose> pts;
-    std::vector<bool> straight;  // per point
+    lay(path);
+    sim.speed_mps = float(speed_cms / 100.0);
+    sim.run(p, park_s, 0, false);
+    while (!done()) {
+      p.feed(sample());
+      if (each) each(p);
+      advance();
+    }
+  }
+
+  // The same in single steps, for several cars side by side: lay(), then per
+  // sample `sample()` (feed it), and `advance()`.
+  void lay(const TrackPath& path) {
+    pts.clear();
+    straight.clear();
     double x = 0, y = 0, h = 0;
     pts.push_back({x, y});
     straight.push_back(true);
@@ -78,35 +88,45 @@ struct CarSim {
         pts.push_back({x, y});
         straight.push_back(s.curv == 0);
       }
-    auto at = [&](double s) {  // interpolated: a jittery rate biases the steady-rate fit
-      const double u = std::max(0.0, std::min(double(pts.size() - 1), s / step_cm));
-      const size_t i = std::min(pts.size() - 2, size_t(u));
-      const double k = u - double(i);
-      return Pose{pts[i].x + k * (pts[i + 1].x - pts[i].x), pts[i].y + k * (pts[i + 1].y - pts[i].y)};
-    };
-    sim.speed_mps = float(speed_cms / 100.0);
-    sim.run(p, park_s, 0, false);
-    const double total = (pts.size() - 1) * step_cm;
-    const double dt = 1.0 / sim.rate_hz;
-    double s = wheelbase_cm / 2, prev = 0;
-    bool first = true;
-    while (s < total - wheelbase_cm / 2) {
-      const Pose f = at(s + wheelbase_cm / 2), r = at(s - wheelbase_cm / 2);
-      const double hd = std::atan2(f.y - r.y, f.x - r.x);
-      if (first) prev = hd;
-      first = false;
-      double d = hd - prev;
-      while (d > 3.14159265358979) d -= 2 * 3.14159265358979;
-      while (d < -3.14159265358979) d += 2 * 3.14159265358979;
-      prev = hd;
-      // standing (speed changed from `each`): no vibration, as parked
-      sim.speed_mps = float(speed_cms / 100.0);
-      p.feed(sim.make(float(d / TrackPath::kDeg / dt), speed_cms > 0.05));
-      s_now = s;
-      if (each) each(p);
-      sim.t_us += int64_t(1e6 * dt);
-      const size_t si = std::min(straight.size() - 1, size_t(std::max(0.0, s / step_cm)));
-      s += speed_cms * (straight[si] ? straight_speed_factor : 1.0) * dt;
-    }
+    total = (pts.size() - 1) * step_cm;
+    s_at = wheelbase_cm / 2;
+    first = true;
   }
+  bool done() const { return s_at >= total - wheelbase_cm / 2; }
+  tracking::Sample sample() {
+    const double dt = 1.0 / sim.rate_hz;
+    const Pose f = at(s_at + wheelbase_cm / 2), r = at(s_at - wheelbase_cm / 2);
+    const double hd = std::atan2(f.y - r.y, f.x - r.x);
+    if (first) prev = hd;
+    first = false;
+    double d = hd - prev;
+    while (d > 3.14159265358979) d -= 2 * 3.14159265358979;
+    while (d < -3.14159265358979) d += 2 * 3.14159265358979;
+    prev = hd;
+    // standing (speed changed from `each`): no vibration, as parked
+    sim.speed_mps = float(speed_cms / 100.0);
+    s_now = s_at;
+    return sim.make(float(d / TrackPath::kDeg / dt), speed_cms > 0.05);
+  }
+  void advance() {
+    const double dt = 1.0 / sim.rate_hz;
+    sim.t_us += int64_t(1e6 * dt);
+    const size_t si = std::min(straight.size() - 1, size_t(std::max(0.0, s_at / step_cm)));
+    s_at += speed_cms * (straight[si] ? straight_speed_factor : 1.0) * dt;
+  }
+
+ private:
+  struct Pose {
+    double x, y;
+  };
+  Pose at(double s) const {  // interpolated: a jittery rate biases the steady-rate fit
+    const double u = std::max(0.0, std::min(double(pts.size() - 1), s / step_cm));
+    const size_t i = std::min(pts.size() - 2, size_t(u));
+    const double k = u - double(i);
+    return Pose{pts[i].x + k * (pts[i + 1].x - pts[i].x), pts[i].y + k * (pts[i + 1].y - pts[i].y)};
+  }
+  std::vector<Pose> pts;
+  std::vector<bool> straight;  // per point
+  double total = 0, s_at = 0, prev = 0;
+  bool first = true;
 };

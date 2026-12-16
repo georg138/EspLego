@@ -22,8 +22,10 @@ void Fleet::reset() {
 }
 
 void Fleet::reset_train(int i) {
+  const bool fz = train(i).frozen();
   train(i).reset(true);
   train(i).relink();
+  train(i).set_frozen(fz);  // the map stays as it is, also for this train
 }
 
 void Fleet::clear_map() {

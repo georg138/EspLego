@@ -391,6 +391,12 @@ float Pipeline::speed_now() const {
   return curve_speed_cms_;
 }
 
+float Pipeline::coast(float dt) {
+  if (!speed_from_drive()) return 0;
+  speed.step(dt, drv_x_);
+  return std::max(0.0f, speed.speed_now()) * dt;
+}
+
 void Pipeline::clear_map() {
   lapfind.reset();
   lapfind_laps_ = 0;
@@ -498,6 +504,10 @@ void Pipeline::feed(const Sample& s) {
   check_hand(dt);
   const bool moving = !yaw.stationary() && !hand_moved_;  // by hand: how far is not known
   gloc.update(dt, yaw.heading_deg(), v_now, moving);
+  if (st != SegType::STRAIGHT && !fresh.off() && gloc.sure() && gloc.best_curvature() > 0.8f) {
+    map_curv_ += gloc.best_curvature();
+    ++map_curv_n_;
+  }
   {
     uint8_t kind = TrackGraph::STRAIGHT;
     if (st != SegType::STRAIGHT) kind = live_radius(nullptr) == Radius::R56 ? TrackGraph::R56 : TrackGraph::R40;
@@ -541,7 +551,8 @@ void Pipeline::feed(const Sample& s) {
       recent_.push_back(*lapfind.newest());
       // the train's speed in curves (steady turn rate x radius), for gloc
       if (!out.kink && out.rate_steady_dps > 0) {
-        const float r = out.radius == Radius::R56 ? 44.8f : 32.0f;
+        float r = out.radius == Radius::R56 ? 44.8f : 32.0f;
+        if (map_curv_n_ > 20) r = 57.29578f * map_curv_n_ / map_curv_ > 38.0f ? 44.8f : 32.0f;
         const float v = out.rate_steady_dps * 3.14159265f / 180.0f * r;
         curve_speed_cms_ = curve_speed_cms_ > 0 ? 0.5f * (curve_speed_cms_ + v) : v;
         // the setting it ran at, if steady over the curve and the second
@@ -556,6 +567,8 @@ void Pipeline::feed(const Sample& s) {
       // A curve off the lap keeps the old map (shown without the train) until
       // a new lap replaces it: stopping halfway through a curve must not lose it.
     }
+    map_curv_ = 0;
+    map_curv_n_ = 0;
     segments_.push_back(out);
     if (segments_.size() > kMaxSegments) segments_.pop_front();
     ++seg_total_;

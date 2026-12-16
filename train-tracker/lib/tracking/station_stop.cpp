@@ -10,13 +10,20 @@ void StationStop::reset() {
   t_ = still_ = 0;
 }
 
-int StationStop::update(float dt, bool have, float d, bool stationary, int cruise) {
+void StationStop::release() {
+  st_ = CRUISE;
+  t_ = still_ = 0;
+}
+
+int StationStop::update(float dt, bool have, float d, bool stationary, int cruise,
+                        float v) {
   t_ += dt;
+  const float coast = v > 0 ? tau_ * v : coast_;  // from here to a stand
   const int crawl = std::min(cruise, p_.crawl_pct);
   switch (st_) {
     case CRUISE:
       if (!have) return cruise;
-      if (d >= 0 && d <= p_.ramp_cm + coast_) {
+      if (d >= 0 && d <= p_.ramp_cm + coast) {
         st_ = APPROACH;
         t_ = 0;
       } else {
@@ -33,15 +40,16 @@ int StationStop::update(float dt, bool have, float d, bool stationary, int cruis
         return crawl;
       }
       t_ = 0;
-      if (d <= coast_) {
+      if (d <= coast) {
         st_ = STOPPING;
         cmd_d_ = d;
+        cmd_v_ = v;
         still_ = 0;
         t_ = 0;
         return 0;
       }
       // linear from cruise at ramp_cm + coast to crawl at coast
-      const float f = std::min(1.0f, (d - coast_) / p_.ramp_cm);
+      const float f = std::min(1.0f, (d - coast) / p_.ramp_cm);
       return std::max(crawl, int(std::lround(crawl + f * (cruise - crawl))));
     }
     case STOPPING:
@@ -51,6 +59,8 @@ int StationStop::update(float dt, bool have, float d, bool stationary, int cruis
           err_ = d;
           const float coasted = cmd_d_ - d;
           coast_ = std::max(0.0f, coast_ + p_.learn * (coasted - coast_));
+          if (cmd_v_ > 3 && coasted > 0)
+            tau_ = std::max(0.2f, std::min(1.5f, tau_ + p_.learn * (coasted / cmd_v_ - tau_)));
         }
         ++stops_;
         st_ = WAIT;
