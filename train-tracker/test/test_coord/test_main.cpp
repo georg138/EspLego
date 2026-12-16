@@ -309,7 +309,7 @@ struct World {
   Car car[2];
   RunTrains run;
   double t = 0;
-  bool crash = false;
+  bool crash = false, single = false;  // single: car 1 is not there
   StopRules rules[2];
 
   World(bool b_reversed = true, double ka = 1.1, double kb = 1.0, int ca = 40, int cb = 40) {
@@ -360,8 +360,8 @@ struct World {
     car[i].c.speed_cms = 0;
   }
   std::vector<RunIn> in() {
-    std::vector<RunIn> v(2);
-    for (int i = 0; i < 2; i++) {
+    std::vector<RunIn> v(single ? 1 : 2);
+    for (int i = 0; i < int(v.size()); i++) {
       v[i].p = &f.train(i);
       v[i].controlled = car[i].controlled;
       v[i].sensor = car[i].sensor;
@@ -381,7 +381,7 @@ struct World {
   void step() {
     const double dt = 0.005;
     const auto& cmd = run.update(float(dt), in());
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < (single ? 1 : 2); i++) {
       Car& q = car[i];
       Pipeline& p = f.train(i);
       if (!q.controlled) {
@@ -583,6 +583,30 @@ void test_start_same_way_round() {
   TEST_ASSERT_TRUE(w.run.problem_switch() >= 0);
 }
 
+// One real train, B only imagined: A waits for it and goes on.
+void test_virtual_train() {
+  World w;
+  w.park(3);
+  std::vector<RunIn> in(1, w.in()[0]);
+  TEST_ASSERT_TRUE(w.run.start(in, {TrainSize(), TrainSize()}));
+  w.single = true;
+  TEST_ASSERT_TRUE(w.until([&] { return w.run.state() == RunTrains::State::RUN; }, 120));
+  const int a = w.car[0].crossings;
+  int waits = 0;
+  bool was = false;
+  w.until([&] {
+    const bool now = w.run.crossing().out()[0].why == Why::WAITING && w.car[0].c.speed_cms < 1;
+    waits += now && !was;
+    was = now;
+    return w.run.state() != RunTrains::State::RUN || w.car[0].crossings >= a + 15;
+  }, 400);
+  printf("virtual B: A crossed %d times, waited %d times, nose gap %.1f: %s\n", w.car[0].crossings - a,
+         waits, w.car[0].nose_gap, w.run.text().c_str());
+  TEST_ASSERT_EQUAL_INT(int(RunTrains::State::RUN), int(w.run.state()));
+  TEST_ASSERT_GREATER_THAN(0, waits);
+  TEST_ASSERT_TRUE(w.car[0].nose_gap > 5);
+}
+
 // Switch 1 set wrong: B leaves the lower loop for A's.
 void test_start_wrong_switch() {
   World w;
@@ -651,6 +675,7 @@ int main() {
   RUN_TEST(test_sensor_gap);
   RUN_TEST(test_knob_takeover);
   RUN_TEST(test_pushed_by_hand);
+  RUN_TEST(test_virtual_train);
   RUN_TEST(test_start_same_way_round);
   RUN_TEST(test_start_wrong_switch);
   RUN_TEST(test_switch_moves_while_running);

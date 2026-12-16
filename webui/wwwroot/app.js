@@ -42,22 +42,38 @@ function drawMap(svg, g) {
   }
   for (const [ax, ay, bx, by, k] of g.lines)
     m.world.appendChild(sv('line', { x1: ax, y1: ay, x2: bx, y2: by, class: KIND[k] || 'k0' }));
-  for (const [x, y] of g.switches) m.world.appendChild(sv('circle', { cx: x, cy: y, r: 4, class: 'sw' }));
+  m.sw = g.switches.map(([x, y]) => sv('circle', { cx: x, cy: y, r: 4, class: 'sw' }));
+  m.world.append(...m.sw);
   if (g.station) {
     const [x, y] = g.station;
     m.world.appendChild(sv('rect', { x: x - 5, y: y - 5, width: 10, height: 10, class: 'station' }));
   }
-  m.train = sv('g', { visibility: 'hidden' });
-  m.train.append(sv('line', { x1: 0, y1: 0, x2: 16, y2: 0, stroke: 'var(--danger)', 'stroke-width': 3 }),
-                 sv('circle', { cx: 0, cy: 0, r: 6, class: 'train' }));
-  m.world.appendChild(m.train);
+  const marker = (cls, col) => {
+    const e = sv('g', { visibility: 'hidden', class: cls });
+    e.append(sv('line', { x1: 0, y1: 0, x2: 16, y2: 0, stroke: `var(${col})`, 'stroke-width': 3 }),
+             sv('circle', { cx: 0, cy: 0, r: 6, class: 'train' }));
+    m.world.appendChild(e);
+    return e;
+  };
+  m.trainB = marker('b', '--trainb');
+  m.train = marker('a', '--danger');
   return m;
 }
-function setTrain(m, x, y, hdg, on, unsure) {
+function setTrain(m, x, y, hdg, on, unsure, which = 'train') {
+  const e = m && m[which];
+  if (!e) return;
+  e.setAttribute('visibility', on ? 'visible' : 'hidden');
+  e.setAttribute('transform', `translate(${x},${y}) rotate(${hdg})`);
+  e.querySelector('circle').setAttribute('class', 'train' + (unsure ? ' unsure' : ''));
+}
+// the live state on a map: both trains, and each switch in the colour of the train its crossing is given to
+function setLive(m, s) {
   if (!m || !m.train) return;
-  m.train.setAttribute('visibility', on ? 'visible' : 'hidden');
-  m.train.setAttribute('transform', `translate(${x},${y}) rotate(${hdg})`);
-  m.train.querySelector('circle').setAttribute('class', 'train' + (unsure ? ' unsure' : ''));
+  setTrain(m, s.train.x, s.train.y, s.train.hdg, s.train.on, s.train.unsure);
+  const b = s.trains && s.trains[1];
+  if (b) setTrain(m, b.x, b.y, b.hdg, b.online && b.on, b.unsure || !b.sure, 'trainB');
+  const who = s.pair ? s.pair.switches : [];
+  m.sw.forEach((e, i) => e.setAttribute('class', 'sw' + (who[i] === 0 ? ' held-a' : who[i] === 1 ? ' held-b' : '')));
 }
 // click position -> the device's layout frame (display = R(rot) * layout)
 function clickToLayout(m, ev) {
@@ -73,7 +89,7 @@ let geo = null, geoStamp = null, liveMap = null, editMap = null, st = null, stat
 function drawMapInto(sel, g, keep) {
   const m = drawMap($(sel), g);
   if (sel === '#livemap') liveMap = m; else editMap = m;
-  if (st) setTrain(m, st.train.x, st.train.y, st.train.hdg, st.train.on, st.train.unsure);
+  if (st && !st.offline) setLive(m, st);
   if (sel === '#editmap') m.svg.onclick = ev => {
     if (!stationMode || !m.g) return;
     stationMode = false;
@@ -111,17 +127,18 @@ function kv(parent, rows) {
 function onState(s) {
   st = s;
   const pill = $('#conn');
+  if (!s.offline && !two(s)) selB = false;
   if (s.offline) {
     pill.textContent = 'device asleep or off'; pill.classList.add('off');
     return;
   }
   pill.textContent = 'live'; pill.classList.remove('off');
   if (s.geo !== geoStamp) { geoStamp = s.geo; loadGeometry(); }
-  for (const m of [liveMap, editMap]) setTrain(m, s.train.x, s.train.y, s.train.hdg, s.train.on, s.train.unsure);
-  const d = s.drive, h = d.hub;
+  for (const m of [liveMap, editMap]) setLive(m, s);
+  const tr = train(s), d = driveOf(s), h = d.hub, model = selB ? tr.model : s.model;
   const rows = [
-    ['train', s.train.on ? (s.train.sure ? 'on track' : 'finding...') : 'not on the map'],
-    ['speed', `${s.train.speed.toFixed(0)} cm/s${s.train.speedFromDrive ? ' (model)' : ''}${s.train.stationary ? ', still' : ''}`],
+    ['train ' + (selB ? 'B' : 'A'), selB && !tr.online ? 'its sensor is not sending' : tr.on ? (tr.sure ? 'on track' : 'finding...') : 'not on the map'],
+    ['speed', `${(tr.speed || 0).toFixed(0)} cm/s${tr.speedFromDrive ? ' (model)' : ''}${tr.stationary ? ', still' : ''}`],
   ];
   if (d.enabled) {
     rows.push(['hub ' + d.hubNo, !d.linked ? 'controller not linked' : !h.connected ? 'off' :
@@ -131,7 +148,7 @@ function onState(s) {
       (d.stop.kind !== 'none' ? ` ${d.stop.dist.toFixed(0)} cm` : '') + (d.stop.state === 3 ? `, ${d.stop.waitLeft.toFixed(0)} s left` : '')]);
     if (d.cal.active) rows.push(['CAL', `${d.cal.pct}%  step ${d.cal.step + 1}/${d.cal.steps}  ${d.cal.done}/${d.cal.curves} curves`]);
   }
-  rows.push(['model', `v = ${s.model.k.toFixed(2)} x + ${s.model.c.toFixed(1)}  (${s.model.samples} curves)`]);
+  rows.push(['model', `v = ${model.k.toFixed(2)} x + ${model.c.toFixed(1)}  (${model.samples} curves)`]);
   rows.push(['map', s.map.frozen ? 'frozen' : s.map.mismatch ? 'layout changed? clear it' : s.map.full ? 'layout full' : s.map.loaded ? 'saved layout' : 'learning']);
   if (s.device.recording) rows.push(['recording', `${s.device.recName}  ${s.device.recSeconds} s`]);
   if (s.device.replay) rows.push(['replay on device', `${s.device.replayName} ${(s.device.replayProgress * 100).toFixed(0)}%`]);
@@ -146,6 +163,18 @@ function onState(s) {
   $('#b-cal').disabled = !ok && !d.cal.active;
   $('#b-rec').textContent = s.device.recording ? 'Stop REC' : 'REC';
   $('#b-rec').classList.toggle('on', s.device.recording);
+  $('#b-sel').textContent = 'Train ' + (selB ? 'B' : 'A');
+  $('#b-sel').disabled = !two(s);
+  const p = s.pair || { state: 'off', text: 'the device needs the new firmware' };
+  const running = p.state !== 'off';
+  $('#p-start').disabled = !s.pair || running || !s.trains[1].online;
+  $('#p-virtual').disabled = !s.pair || running;
+  $('#p-go').disabled = !(p.paused || p.state === 'place' || p.state === 'fault');
+  $('#p-stop').disabled = $('#p-off').disabled = !running;
+  $('#pairmsg').textContent = running || p.text ? p.text : s.trains[1].online ? '' : 'train B: its sensor is not sending';
+  $('#pairmsg').classList.toggle('warn', p.state === 'fault');
+  $('#v-nose').textContent = d.nose ?? '-';
+  $('#v-tail').textContent = d.tail ?? '-';
   $('#v-cruise').textContent = d.cruise;
   $('#v-target').textContent = d.auto ? d.target : '-';
   $('#v-min').textContent = d.powerMode ? d.limitMin : '-';
@@ -157,22 +186,32 @@ function onState(s) {
   $('#mapnote').textContent = geo && geo.lines.length ? '' : 'no map yet: drive the same lap twice';
 }
 
+// the train the drive controls are for
+let selB = false;
+const two = s => !!(s.trains && s.trains[1] && s.trains[1].drive);
+const train = s => selB ? s.trains[1] : s.train;
+const driveOf = s => selB ? s.trains[1].drive : s.drive;
+const sendT = line => send((selB ? 'b ' : '') + line);
 const fresh = () => st && !st.offline ? st : null;
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-cmd]');
   const s = fresh();
   if (!b || !s) return;
-  const d = s.drive, r = s.rules;
-  const lim = (lo, hi) => send(`limits ${clamp(lo, 0, 100)} ${clamp(hi, 0, 100)}`);
+  const d = driveOf(s), r = s.rules;
+  const lim = (lo, hi) => sendT(`limits ${clamp(lo, 0, 100)} ${clamp(hi, 0, 100)}`);
   switch (b.dataset.cmd) {
-    case 'cruise-': return send('cruise ' + clamp(d.cruise - 5, 5, 100));
-    case 'cruise+': return send('cruise ' + clamp(d.cruise + 5, 5, 100));
-    case 'target-': return send('target ' + clamp((d.auto ? d.target : d.hub.effective) - 5, -100, 100));
-    case 'target+': return send('target ' + clamp((d.auto ? d.target : d.hub.effective) + 5, -100, 100));
+    case 'cruise-': return sendT('cruise ' + clamp(d.cruise - 5, 5, 100));
+    case 'cruise+': return sendT('cruise ' + clamp(d.cruise + 5, 5, 100));
+    case 'target-': return sendT('target ' + clamp((d.auto ? d.target : d.hub.effective) - 5, -100, 100));
+    case 'target+': return sendT('target ' + clamp((d.auto ? d.target : d.hub.effective) + 5, -100, 100));
     case 'min-': return lim(d.limitMin - 5, d.limitMax);
     case 'min+': return lim(Math.min(d.limitMin + 5, d.limitMax), d.limitMax);
     case 'max-': return lim(d.limitMin, Math.max(d.limitMax - 5, d.limitMin));
     case 'max+': return lim(d.limitMin, d.limitMax + 5);
+    case 'nose-': return sendT(`size ${clamp(d.nose - 1, 0, 60)} ${d.tail}`);
+    case 'nose+': return sendT(`size ${clamp(d.nose + 1, 0, 60)} ${d.tail}`);
+    case 'tail-': return sendT(`size ${d.nose} ${clamp(d.tail - 1, 0, 100)}`);
+    case 'tail+': return sendT(`size ${d.nose} ${clamp(d.tail + 1, 0, 100)}`);
     case 'ws-': return send('wait station ' + clamp(r.waitStation - 5, 0, 300));
     case 'ws+': return send('wait station ' + clamp(r.waitStation + 5, 0, 300));
     case 'wsw-': return send('wait switch ' + clamp(r.waitSwitch - 1, 0, 120));
@@ -181,11 +220,13 @@ document.addEventListener('click', ev => {
     case 'gap+': return send('gap ' + clamp(r.gap + 5, 0, 50));
   }
 });
-$('#b-auto').onclick = () => fresh() && send('auto ' + (st.drive.auto && !st.drive.held ? 'off' : 'on'));
-$('#b-stop').onclick = () => send('stop');
-$('#b-hub').onclick = () => fresh() && send('hub ' + (st.drive.hubNo % 5 + 1));
-$('#b-cal').onclick = () => fresh() && send('cal ' + (st.drive.cal.active ? 'stop' : 'start'));
-$('#b-forget').onclick = () => confirmThen($('#b-forget'), () => send('model forget'));
+$('#b-auto').onclick = () => fresh() && sendT('auto ' + (driveOf(st).auto && !driveOf(st).held ? 'off' : 'on'));
+$('#b-stop').onclick = () => sendT('stop');
+$('#b-sel').onclick = () => { if (fresh() && two(st)) { selB = !selB; onState(st); } };
+for (const k of ['start', 'virtual', 'go', 'stop', 'off']) $('#p-' + k).onclick = () => send('pair ' + k);
+$('#b-hub').onclick = () => fresh() && sendT('hub ' + (driveOf(st).hubNo % 5 + 1));
+$('#b-cal').onclick = () => fresh() && sendT('cal ' + (driveOf(st).cal.active ? 'stop' : 'start'));
+$('#b-forget').onclick = () => confirmThen($('#b-forget'), () => sendT('model forget'));
 $('#b-rec').onclick = () => fresh() && send('rec ' + (st.device.recording ? 'stop' : 'start'));
 $('#b-lap').onclick = () => send('lapmark');
 for (const [id, rule] of [['r-station', 'station'], ['r-split', 'split'], ['r-trail', 'trail']])

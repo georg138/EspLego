@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace coord {
 using tracking::LoopPath;
@@ -51,6 +52,7 @@ bool RunTrains::start(const std::vector<RunIn>& in, const std::vector<TrainSize>
   cmd_.assign(in.size(), RunCmd());
   loop_.assign(in.size(), LoopPath());
   link_.assign(in.size(), Link());
+  virtual_ = size.size() > in.size();
   zones_ = ZoneMap();
   if (!check(in)) return false;
   for (const auto& i : in) i.p->gloc.set_loop(nullptr);
@@ -207,7 +209,7 @@ bool RunTrains::start_one(float dt, const RunIn& in) {
   const auto& L = loop_[cur_];
   const float m = x_.params().margin_cm, nose = size_[cur_].nose_cm;
   float d = 1e9f;
-  const bool last = cur_ + 1 == int(size_.size());
+  const bool last = cur_ + 1 == int(size_.size()) || virtual_;
   for (size_t k = 0; k < before_.size(); k++) {
     const ZonePass &q = before_[k], &o = before_[(k + before_.size() - 1) % before_.size()];
     const float between = ahead(o.out, q.in, L.len);
@@ -222,8 +224,87 @@ bool RunTrains::start_one(float dt, const RunIn& in) {
   return still_ > 0.5f;
 }
 
+int RunTrains::switch_holder(int sw) const {
+  if (state_ != State::RUN) return -1;
+  for (int z = 0; z < int(zones_.segs.size()); z++)
+    for (int seg : zones_.segs[z])
+      for (const auto& l : loop_)
+        for (const auto& s : l.steps)
+          if (s.seg == seg && s.sw == sw) return x_.holder(z);
+  return -1;
+}
+
+std::string RunTrains::text() const {
+  char b[96];
+  const auto name = [&](int i) { return char('A' + std::max(0, i)); };
+  switch (state_) {
+    case State::OFF: return "off";
+    case State::START:
+      snprintf(b, sizeof b, "%s: checking %c's loop%s", paused_ ? "stopped" : "start", name(cur_),
+               loop_[cur_].valid() ? ", parking" : "");
+      return b;
+    case State::PLACE:
+      snprintf(b, sizeof b, "put %c just before its switch, then GO", name(cur_));
+      return b;
+    case State::RUN: {
+      std::string t = paused_ ? "stopped: " : "";
+      const auto& o = x_.out();
+      for (int i = 0; i < int(o.size()); i++) {
+        if (i) t += ", ";
+        t += name(i);
+        if (virtual_ && i + 1 == int(o.size())) t += "*";
+        switch (o[i].why) {
+          case Why::FREE: t += " free"; break;
+          case Why::CROSSING: t += " crossing"; break;
+          case Why::WAITING:
+            snprintf(b, sizeof b, " waits %dcm", int(std::lround(o[i].gate_d)));
+            t += b;
+            break;
+          case Why::LOST: t += " lost, looking"; break;
+          case Why::LOST_HOLD: t += " lost, holds"; break;
+          case Why::NO_SENSOR: t += " no data"; break;
+          case Why::NOT_OURS: t += " knob/off"; break;
+          case Why::FAULT: t += " fault"; break;
+          case Why::PARKED: t += " parked"; break;
+        }
+      }
+      return t;
+    }
+    case State::FAULT: break;
+  }
+  const char c = name(problem_train_);
+  switch (problem_) {
+    case Problem::NONE: break;
+    case Problem::NO_MAP: return "map not frozen, or both loops not on it";
+    case Problem::NO_HUB: snprintf(b, sizeof b, "%c: hub off or on the knob", c); return b;
+    case Problem::NO_SENSOR: snprintf(b, sizeof b, "%c: no sensor data", c); return b;
+    case Problem::NOT_FOUND: snprintf(b, sizeof b, "%c not found: start before a switch", c); return b;
+    case Problem::SAME_LOOP: snprintf(b, sizeof b, "%c on the other's loop: check switches", c); return b;
+    case Problem::SWITCH:
+      if (problem_sw_ >= 0) snprintf(b, sizeof b, "turn %c round (switch %d)", c, problem_sw_ + 1);
+      else snprintf(b, sizeof b, "%c changed loops: check switches", c);
+      return b;
+    case Problem::BOTH_LOST: return "both lost: place them again";
+    case Problem::OFF_LOOP: snprintf(b, sizeof b, "%c left its loop: check switches", c); return b;
+    case Problem::IN_ZONE: snprintf(b, sizeof b, "%c in an occupied crossing", c); return b;
+    case Problem::MAP_CHANGED: return "the map changed";
+  }
+  return "";
+}
+
 bool RunTrains::run_together(const std::vector<RunIn>& in) {
-  const int n = int(in.size());
+  if (virtual_) {  // a loop that could be driven along with the first train's
+    const LoopPath* v = nullptr;
+    for (const auto& l : loops_)
+      if (!v && !same_track(l, loop_[0]) && switch_conflict(l, loop_[0]) < 0 &&
+          find_zones({loop_[0], l}, Crossing::room(size_[0], x_.params())).zones > 0)
+        v = &l;
+    if (!v) return fail(Problem::NO_MAP, 0), false;
+    loop_.resize(1);
+    loop_.push_back(*v);
+    virtual_pos_ = 0;
+  }
+  const int n = int(loop_.size());
   for (int i = 0; i < n; i++)
     for (int j = 0; j < i; j++) {
       const int sw = switch_conflict(loop_[j], loop_[i]);
@@ -238,6 +319,8 @@ bool RunTrains::run_together(const std::vector<RunIn>& in) {
   zones_ = find_zones(loop_, room);
   if (zones_.no_room >= 0) return fail(Problem::SAME_LOOP, zones_.no_room), false;
   x_.configure(len, zones_, size_);
+  if (virtual_) virtual_pos_ = zones_.pass[1][0].out + size_[1].tail_cm + x_.params().margin_cm + 1;
+  (void)in;
   state_ = State::RUN;
   return true;
 }
@@ -281,7 +364,15 @@ const std::vector<RunCmd>& RunTrains::update(float dt, const std::vector<RunIn>&
     ti[i].off_loop = p.gloc.off_loop();
     ti[i].stop_cm = in[i].stop_cm;
   }
+  if (virtual_) {
+    TrainIn v;
+    v.sure = true;
+    v.pos = virtual_pos_;
+    ti.push_back(v);
+  }
   const auto& o = x_.update(dt, ti);
+  if (virtual_ && !paused_ && !o[n].halt && !(o[n].gate && o[n].gate_d < 1))
+    virtual_pos_ = std::fmod(virtual_pos_ + 15.0f * dt, loop_[n].len);  // slow: in the way often
   switch (x_.fault()) {
     case Fault::NONE: break;
     case Fault::BOTH_LOST: return fail(Problem::BOTH_LOST, x_.fault_train());

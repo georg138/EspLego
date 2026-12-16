@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "fleet.h"
 #include "pipeline.h"
@@ -17,6 +18,25 @@ struct TrainPose {
 };
 TrainPose train_pose(const Pipeline& p);
 
+// One train's drive (firmware).
+struct DriveInfo {
+  bool drive_enabled = false, linked = false, is_auto = false, held = false, program = false;
+  int target = 0;
+  int drive_hub = 0;
+  int cruise = 0;
+  int nose_cm = 0, tail_cm = 0;
+  bool hub_connected = false;
+  int hub_mode = 0, hub_knob = 0, hub_effective = 0, hub_power = 0;
+  int battery_mv = 0, hub_min = 0, hub_max = 0;
+  bool power_mode = false;
+  int limit_min = 0, limit_max = 0;
+  int stop_state = 0;                   // StationStop::State
+  int stop_key = -1;                    // StopProgram::key(): -1 none, 1000 station, else switch*3+port
+  float stop_dist_cm = 0, wait_left_s = 0, coast_cm = 0;
+  bool cal_active = false;
+  int cal_pct = 0, cal_step = 0, cal_steps = 0, cal_done = 0, cal_curves = 0;
+};
+
 // One train of the fleet, as /api/state's "trains" array lists it (A first).
 struct TrainInfo {
   bool online = false;  // A: always; B: its node's packets are arriving
@@ -27,13 +47,17 @@ struct TrainInfo {
   float heading_deg = 0;
   int located_route = -1;
   int hub = 0;          // the hub (1..5) this train is, 0 = none
-  int battery_mv = 0;   // B: its node's battery
+  int node_battery_mv = 0;  // B: its node's battery
+  DriveInfo drive;
+  float model_k = 0, model_c = 0;
+  int model_samples = 0;
 };
 
 // What the web UI shows live: plain values copied by the firmware from its
 // drive / settings / recording state (the pipeline-derived ones are filled
 // by fill_state()), so the JSON builder is host-testable.
-struct ApiState {
+// (The drive of train A is the state's own.)
+struct ApiState : DriveInfo {
   // pipeline (fill_state)
   TrainPose pose;
   bool sure = false;
@@ -52,27 +76,17 @@ struct ApiState {
   float drive_level = -1;
   uint32_t uptime_ms = 0;
   uint32_t geo = 0;                     // changes when /api/geometry has changed
-  // drive (firmware)
-  bool drive_enabled = false, linked = false, is_auto = false, held = false, program = false;
-  int target = 0;
-  int drive_hub = 0;
-  int cruise = 0;
-  bool hub_connected = false;
-  int hub_mode = 0, hub_knob = 0, hub_effective = 0, hub_power = 0;
-  int battery_mv = 0, hub_min = 0, hub_max = 0;
-  bool power_mode = false;
-  int limit_min = 0, limit_max = 0;
-  int stop_state = 0;                   // StationStop::State
-  int stop_key = -1;                    // StopProgram::key(): -1 none, 1000 station, else switch*3+port
-  float stop_dist_cm = 0, wait_left_s = 0, coast_cm = 0;
-  bool cal_active = false;
-  int cal_pct = 0, cal_step = 0, cal_steps = 0, cal_done = 0, cal_curves = 0;
   // stop rules / settings
   bool auto_station = false, auto_split = false, auto_trail = false;
   int wait_station_s = 0, wait_switch_s = 0, stop_gap_cm = 0;
   // every train (A first); n_trains 0: not a fleet (the host's single pipeline)
   int n_trains = 0;
   TrainInfo trains[Fleet::kTrains];
+  // two trains running together (coord::RunTrains)
+  const char* pair_state = "off";       // off start place run fault
+  bool pair_paused = false;
+  std::string pair_text;
+  std::vector<int> switch_holder;       // per switch: the train its crossing is given to, -1
   // device
   bool recording = false;
   const char* rec_name = "";

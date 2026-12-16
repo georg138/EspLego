@@ -89,7 +89,55 @@ void fill_trains(const Fleet& f, ApiState* o) {
     t.speed_cms = p.speed_now();
     t.heading_deg = p.yaw.heading_deg();
     t.located_route = p.located_route();
+    t.model_k = p.speed.k();
+    t.model_c = p.speed.c();
+    t.model_samples = p.speed.samples();
   }
+}
+
+static void drive_json(JsonOut& j, const DriveInfo& s) {
+  j.key("drive"); j.raw("{");
+  j.key("enabled"); j.boolean(s.drive_enabled); j.raw(",");
+  j.key("linked"); j.boolean(s.linked); j.raw(",");
+  j.key("auto"); j.boolean(s.is_auto); j.raw(",");
+  j.key("held"); j.boolean(s.held); j.raw(",");
+  j.key("program"); j.boolean(s.program); j.raw(",");
+  j.key("target"); j.integer(s.target); j.raw(",");
+  j.key("hubNo"); j.integer(s.drive_hub); j.raw(",");
+  j.key("cruise"); j.integer(s.cruise); j.raw(",");
+  j.key("nose"); j.integer(s.nose_cm); j.raw(",");
+  j.key("tail"); j.integer(s.tail_cm); j.raw(",");
+  j.key("hub"); j.raw("{");
+  j.key("connected"); j.boolean(s.hub_connected); j.raw(",");
+  j.key("mode"); j.integer(s.hub_mode); j.raw(",");
+  j.key("knob"); j.integer(s.hub_knob); j.raw(",");
+  j.key("effective"); j.integer(s.hub_effective); j.raw(",");
+  j.key("power"); j.integer(s.hub_power); j.raw(",");
+  j.key("batteryMv"); j.integer(s.battery_mv); j.raw(",");
+  j.key("min"); j.integer(s.hub_min); j.raw(",");
+  j.key("max"); j.integer(s.hub_max);
+  j.raw("},");
+  j.key("powerMode"); j.boolean(s.power_mode); j.raw(",");
+  j.key("limitMin"); j.integer(s.limit_min); j.raw(",");
+  j.key("limitMax"); j.integer(s.limit_max); j.raw(",");
+  j.key("stop"); j.raw("{");
+  j.key("state"); j.integer(s.stop_state); j.raw(",");
+  // kind of the stop it heads for: station, split (a switch's points end) or trail
+  const char* kind = s.stop_key < 0 ? "none" : s.stop_key == kGateKey ? "gate" : s.stop_key == kStationKey ? "station"
+                     : s.stop_key % 3 == 0 ? "split" : "trail";
+  j.key("kind"); j.str(kind); j.raw(",");
+  j.key("dist"); j.num(s.stop_dist_cm); j.raw(",");
+  j.key("waitLeft"); j.num(s.wait_left_s); j.raw(",");
+  j.key("coast"); j.num(s.coast_cm);
+  j.raw("},");
+  j.key("cal"); j.raw("{");
+  j.key("active"); j.boolean(s.cal_active); j.raw(",");
+  j.key("pct"); j.integer(s.cal_pct); j.raw(",");
+  j.key("step"); j.integer(s.cal_step); j.raw(",");
+  j.key("steps"); j.integer(s.cal_steps); j.raw(",");
+  j.key("done"); j.integer(s.cal_done); j.raw(",");
+  j.key("curves"); j.integer(s.cal_curves);
+  j.raw("}}");
 }
 
 std::string state_json(const ApiState& s) {
@@ -111,46 +159,8 @@ std::string state_json(const ApiState& s) {
   j.key("route"); j.integer(s.located_route); j.raw(",");
   j.key("level"); j.num(s.drive_level);
   j.raw("},");
-  j.key("drive"); j.raw("{");
-  j.key("enabled"); j.boolean(s.drive_enabled); j.raw(",");
-  j.key("linked"); j.boolean(s.linked); j.raw(",");
-  j.key("auto"); j.boolean(s.is_auto); j.raw(",");
-  j.key("held"); j.boolean(s.held); j.raw(",");
-  j.key("program"); j.boolean(s.program); j.raw(",");
-  j.key("target"); j.integer(s.target); j.raw(",");
-  j.key("hubNo"); j.integer(s.drive_hub); j.raw(",");
-  j.key("cruise"); j.integer(s.cruise); j.raw(",");
-  j.key("hub"); j.raw("{");
-  j.key("connected"); j.boolean(s.hub_connected); j.raw(",");
-  j.key("mode"); j.integer(s.hub_mode); j.raw(",");
-  j.key("knob"); j.integer(s.hub_knob); j.raw(",");
-  j.key("effective"); j.integer(s.hub_effective); j.raw(",");
-  j.key("power"); j.integer(s.hub_power); j.raw(",");
-  j.key("batteryMv"); j.integer(s.battery_mv); j.raw(",");
-  j.key("min"); j.integer(s.hub_min); j.raw(",");
-  j.key("max"); j.integer(s.hub_max);
-  j.raw("},");
-  j.key("powerMode"); j.boolean(s.power_mode); j.raw(",");
-  j.key("limitMin"); j.integer(s.limit_min); j.raw(",");
-  j.key("limitMax"); j.integer(s.limit_max); j.raw(",");
-  j.key("stop"); j.raw("{");
-  j.key("state"); j.integer(s.stop_state); j.raw(",");
-  // kind of the stop it heads for: station, split (a switch's points end) or trail
-  const char* kind = s.stop_key < 0 ? "none" : s.stop_key == kStationKey ? "station"
-                     : s.stop_key % 3 == 0 ? "split" : "trail";
-  j.key("kind"); j.str(kind); j.raw(",");
-  j.key("dist"); j.num(s.stop_dist_cm); j.raw(",");
-  j.key("waitLeft"); j.num(s.wait_left_s); j.raw(",");
-  j.key("coast"); j.num(s.coast_cm);
-  j.raw("},");
-  j.key("cal"); j.raw("{");
-  j.key("active"); j.boolean(s.cal_active); j.raw(",");
-  j.key("pct"); j.integer(s.cal_pct); j.raw(",");
-  j.key("step"); j.integer(s.cal_step); j.raw(",");
-  j.key("steps"); j.integer(s.cal_steps); j.raw(",");
-  j.key("done"); j.integer(s.cal_done); j.raw(",");
-  j.key("curves"); j.integer(s.cal_curves);
-  j.raw("}},");
+  drive_json(j, s);
+  j.raw(",");
   j.key("model"); j.raw("{");
   j.key("k"); j.num(s.model_k, 3); j.raw(",");
   j.key("c"); j.num(s.model_c, 2); j.raw(",");
@@ -196,10 +206,25 @@ std::string state_json(const ApiState& s) {
     j.key("heading"); j.num(t.heading_deg); j.raw(",");
     j.key("route"); j.integer(t.located_route); j.raw(",");
     j.key("hubNo"); j.integer(t.hub); j.raw(",");
-    j.key("batteryMv"); j.integer(t.battery_mv);
-    j.raw("}");
+    j.key("batteryMv"); j.integer(t.node_battery_mv); j.raw(",");
+    drive_json(j, i == 0 ? static_cast<const DriveInfo&>(s) : t.drive); j.raw(",");
+    j.key("model"); j.raw("{");
+    j.key("k"); j.num(t.model_k, 3); j.raw(",");
+    j.key("c"); j.num(t.model_c, 2); j.raw(",");
+    j.key("samples"); j.integer(t.model_samples);
+    j.raw("}}");
   }
   j.raw("],");
+  j.key("pair"); j.raw("{");
+  j.key("state"); j.str(s.pair_state); j.raw(",");
+  j.key("paused"); j.boolean(s.pair_paused); j.raw(",");
+  j.key("text"); j.str(s.pair_text.c_str()); j.raw(",");
+  j.key("switches"); j.raw("[");
+  for (size_t i = 0; i < s.switch_holder.size(); i++) {
+    if (i) j.raw(",");
+    j.integer(s.switch_holder[i]);
+  }
+  j.raw("]},");
   j.key("device"); j.raw("{");
   j.key("recording"); j.boolean(s.recording); j.raw(",");
   j.key("recName"); j.str(s.rec_name); j.raw(",");

@@ -424,42 +424,49 @@ constexpr int DRV_Y = NAV_Y - 46;
 constexpr R DRV_HUB{4, DRV_Y, 36, 22}, DRV_MINUS{44, DRV_Y, 34, 22}, DRV_STOP{82, DRV_Y, 48, 22},
     DRV_PLUS{134, DRV_Y, 34, 22}, DRV_AUTO{172, DRV_Y, 50, 22};
 
+int g_sel = 0;  // the train the strip and the AUTO screen are for (chosen on AUTO)
+
 void draw_drive() {
   char b[40];
   normal();
-  snprintf(b, sizeof b, "H%d", g_settings.drive_hub);
-  button(DRV_HUB, b, MID);
-  const bool live = drive::linked() && drive::hub().connected;
+  snprintf(b, sizeof b, "%c:%d", "AB"[g_sel], g_settings.hub(g_sel));
+  button(DRV_HUB, b, g_sel ? MAGENTA : DKRED);
+  const bool live = drive::hub_ok(g_sel);
   button(DRV_MINUS, "-", MID, live);
   button(DRV_STOP, "STOP", RED, live);
   button(DRV_PLUS, "+", MID, live);
   // stopped in AUTO: the same button drives on
-  button(DRV_AUTO, drive::is_auto() && drive::held() ? "GO" : "AUTO",
-         drive::is_auto() ? (drive::held() ? GREEN : BLUE) : MID, live);
-  const auto& h = drive::hub();
+  button(DRV_AUTO, drive::is_auto(g_sel) && drive::held(g_sel) ? "GO" : "AUTO",
+         drive::is_auto(g_sel) ? (drive::held(g_sel) ? GREEN : BLUE) : MID, live);
+  const auto& h = drive::hub(g_sel);
   const int x = DRV_AUTO.x + DRV_AUTO.w + 6, y = DRV_Y + 3;
-  if (drive::knob_took_over()) {
+  if (drive::knob_took_over(g_sel)) {
     put(x, y, "KNOB", ORANGE);
   } else if (!drive::linked()) {
     put(x, y, "no controller", GREY);
+  } else if (g_sel && g_settings.hub(0) == g_settings.hub(1)) {
+    put(x, y, "A's hub", GREY);
   } else if (!h.connected) {
-    snprintf(b, sizeof b, "hub %d off", g_settings.drive_hub);
+    snprintf(b, sizeof b, "hub %d off", g_settings.hub(g_sel));
     put(x, y, b, GREY);
-  } else if (drive::program()) {
-    const auto& st = drive::stops().stop();
+  } else if (drive::program(g_sel)) {
+    const auto& st = drive::stops(g_sel).stop();
     switch (st.state()) {
-      case StationStop::CRUISE: snprintf(b, sizeof b, "run %d>%d%%", g_settings.cruise, h.effective); break;
+      case StationStop::CRUISE: snprintf(b, sizeof b, "run %d>%d%%", g_settings.cruise_of(g_sel), h.effective); break;
       case StationStop::APPROACH:
       case StationStop::STOPPING: snprintf(b, sizeof b, "stopping %d%%", h.effective); break;
-      case StationStop::WAIT: snprintf(b, sizeof b, "WAIT %ds", int(st.wait_left_s() + 0.5f)); break;
+      case StationStop::WAIT:
+        if (drive::stops(g_sel).key() == kGateKey) snprintf(b, sizeof b, "HOLD");
+        else snprintf(b, sizeof b, "WAIT %ds", int(st.wait_left_s() + 0.5f));
+        break;
     }
     put(x, y, b, st.state() == StationStop::WAIT ? GREEN : CYAN);
   } else {
-    if (drive::is_auto()) snprintf(b, sizeof b, "%d>%d%%", drive::target(), h.effective);
+    if (drive::is_auto(g_sel)) snprintf(b, sizeof b, "%d>%d%%", drive::target(g_sel), h.effective);
     else snprintf(b, sizeof b, "knob %d%%", h.effective);
-    put(x, y, b, drive::is_auto() ? CYAN : WHITE);
+    put(x, y, b, drive::is_auto(g_sel) ? CYAN : WHITE);
   }
-  if (drive::linked() && h.connected && h.battery_mv) {
+  if (drive::hub_ok(g_sel) && h.battery_mv) {
     snprintf(b, sizeof b, "%.1fV", h.battery_mv / 1000.0f);
     put(W - 4, y, b, GREY, 2);
   }
@@ -467,6 +474,10 @@ void draw_drive() {
 
 // Something learned to show (and to CLEAR).
 bool map_shown() { return g_pipe.map.valid() || g_pipe.layout.placed_count() > 0; }
+
+uint16_t pair_color() {
+  return drive::pair().state() == coord::RunTrains::State::FAULT ? ORANGE : CYAN;
+}
 
 void draw_map() {
   const TrackMap& M = g_pipe.map;
@@ -582,6 +593,8 @@ void draw_map() {
     for (const auto& w : L.graph().switches()) {  // a dot on each switch's points end
       float dx, dy, dh;
       L.layout_to_display(w.x, w.y, 0, &dx, &dy, &dh);
+      const int who = drive::pair().switch_holder(int(&w - L.graph().switches().data()));
+      if (who >= 0) cv.fillCircle(sx(dx), sy(dy), 6, who ? MAGENTA : RED);  // the crossing is taken
       cv.fillCircle(sx(dx), sy(dy), 3, YELLOW);
     }
     // new track, not in the graph yet: thin, as driven (dead reckoning)
@@ -699,14 +712,15 @@ void draw_map() {
     const bool ask = g_clear_ms && millis() - g_clear_ms < kClearConfirmMs;
     button(CLEAR_BTN, ask ? "SURE?" : "CLEAR", ask ? RED : DKRED);
   }
-  if (combined)
+  if (drive::pair_active()) snprintf(b, sizeof b, "%s", drive::pair_text().c_str());
+  else if (combined)
     snprintf(b, sizeof b, "%.2f x %.2f m  %d routes  lap %.1f m  gap %.0fcm", w / 100, h / 100,
              L.placed_count(), alone.length_cm() / 100, alone.closure_cm());
   else
     snprintf(b, sizeof b, "%.2f x %.2f m  lap %.1f m  str %d  gap %.0fcm",
              alone.width_cm() / 100, alone.height_cm() / 100, alone.length_cm() / 100,
              alone.straight_pieces(), alone.closure_cm());
-  put(6, NAV_Y - 18, b, GREY);
+  put(6, NAV_Y - 18, b, drive::pair_active() ? pair_color() : GREY);
   if (drive::enabled()) draw_drive();
 }
 
@@ -757,12 +771,12 @@ void draw_info() {
   snprintf(b, sizeof b, "H%d", g_settings.drive_hub_b);
   put(256, 154, b, WHITE, 1);
   button(IN_HP, "+", MID);
-  put(6, 176, "(speed control stays with train A for now)", GREY);
 }
 
 void info_touch(int x, int y) {
   int d = IN_HM.in(x, y) ? -1 : IN_HP.in(x, y) ? 1 : 0;
   if (!d) return;
+  drive::set_auto(false, 1);  // the other train is the knob's again
   g_settings.drive_hub_b = (g_settings.drive_hub_b - 1 + d + trainlink::kMaxHubs) % trainlink::kMaxHubs + 1;
   app_settings_changed();
 }
@@ -785,6 +799,8 @@ constexpr R AU_LM{46, 98, 30, 22}, AU_LP{122, 98, 30, 22}, AU_HM{206, 98, 30, 22
 constexpr R AU_CAL{W - 112, 140, 54, 18}, AU_CLR{W - 54, 140, 50, 18};
 uint32_t g_clr_spd_ms = 0;
 
+constexpr R AU_SEL{46, 0, 62, 22}, AU_PAIR{114, 0, 92, 22};
+
 void stepper(const R& minus, const R& plus, const char* label, const char* val) {
   small();
   put(minus.x - 42, minus.y + 8, label, GREY);
@@ -796,19 +812,28 @@ void stepper(const R& minus, const R& plus, const char* label, const char* val) 
 
 // "sw2 split 84cm" / "station 120cm"
 void stop_name(char* b, size_t n, int key, float d) {
-  if (key == kStationKey) snprintf(b, n, "station %dcm", int(std::lround(d)));
+  if (key == kGateKey) snprintf(b, n, "crossing %dcm", int(std::lround(d)));
+  else if (key == kStationKey) snprintf(b, n, "station %dcm", int(std::lround(d)));
   else snprintf(b, n, "sw%d %s %dcm", key / 3 + 1, key % 3 == 0 ? "split" : "trail", int(std::lround(d)));
 }
 
 void draw_auto() {
-  header("AUTO  stops");
-  char b[48], v[16];
+  header("AUTO");
+  if (!g_replay.loaded) {
+    normal();
+    button(AU_SEL, g_sel ? "train B" : "train A", g_sel ? MAGENTA : DKRED);
+    // without train B's node: try the waiting with train A and an imagined B
+    button(AU_PAIR, drive::pair_active() ? "END" : nodes::online() ? "2 TRAINS" : "A + TEST B",
+           drive::pair_active() ? YELLOW : MID, drive::enabled(), drive::pair_active() ? BLACK : WHITE);
+  }
+  char b[64], v[16];
+  const Pipeline& pipe = g_fleet.train(g_sel);
   normal();
   const bool stn = g_pipe.has_station();
   button(AU_STN, "STATION", g_settings.auto_station ? BLUE : MID, stn);
   button(AU_SPLIT, "SPLIT", g_settings.auto_split ? BLUE : MID);
   button(AU_TRAIL, "TRAIL", g_settings.auto_trail ? BLUE : MID);
-  snprintf(v, sizeof v, "%d%%", g_settings.cruise);
+  snprintf(v, sizeof v, "%d%%", g_settings.cruise_of(g_sel));
   stepper(AU_CM, AU_CP, "speed", v);
   snprintf(v, sizeof v, "%dcm", g_settings.stop_gap_cm);
   stepper(AU_GM, AU_GP, "gap", v);
@@ -816,10 +841,10 @@ void draw_auto() {
   stepper(AU_WSM, AU_WSP, "wait sw", v);
   snprintf(v, sizeof v, "%ds", g_settings.wait_station_s);
   stepper(AU_WTM, AU_WTP, "wait st", v);
-  if (drive::power_mode()) {
-    snprintf(v, sizeof v, "%d%%", drive::limit_min());
+  if (drive::power_mode(g_sel)) {
+    snprintf(v, sizeof v, "%d%%", drive::limit_min(g_sel));
     stepper(AU_LM, AU_LP, "min", v);
-    snprintf(v, sizeof v, "%d%%", drive::limit_max());
+    snprintf(v, sizeof v, "%d%%", drive::limit_max(g_sel));
     stepper(AU_HM, AU_HP, "max", v);
   } else {
     small();
@@ -827,35 +852,36 @@ void draw_auto() {
     normal();
   }
   // state and the next stop
-  const auto& p = drive::stops();
+  const auto& p = drive::stops(g_sel);
   const auto& st = p.stop();
   const int y = 123;
-  if (drive::cal_active()) {
-    snprintf(b, sizeof b, "CAL %d%%%s  %d/%d curves  (%d of %d)", drive::cal_pct(),
-             drive::power_mode() ? " power" : "", drive::cal_done_here(), drive::cal_curves(),
-             drive::cal_step() + 1, drive::cal_steps());
+  if (drive::cal_active(g_sel)) {
+    snprintf(b, sizeof b, "CAL %d%%%s  %d/%d curves  (%d of %d)", drive::cal_pct(g_sel),
+             drive::power_mode(g_sel) ? " power" : "", drive::cal_done_here(g_sel), drive::cal_curves(),
+             drive::cal_step(g_sel) + 1, drive::cal_steps());
     put(6, y, b, YELLOW);
   } else if (!drive::enabled()) {
     put(6, y, "no Wi-Fi (secrets.h): no driving", GREY);
-  } else if (!drive::program()) {
-    if (!drive::is_auto()) put(6, y, "AUTO off: press AUTO below", GREY);
-    else if (drive::held()) put(6, y, "stopped: press GO to drive on", GREY);
+  } else if (!drive::program(g_sel)) {
+    if (!drive::is_auto(g_sel)) put(6, y, "AUTO off: press AUTO below", GREY);
+    else if (drive::held(g_sel)) put(6, y, "stopped: press GO to drive on", GREY);
     else if (g_replay.loaded) put(6, y, "replay: no stops", GREY);
     else put(6, y, stn ? "no stops on" : "no stops on (station: hold MAP)", GREY);
   } else {
     uint16_t col = CYAN;
     switch (st.state()) {
-      case StationStop::CRUISE: snprintf(b, sizeof b, "CRUISE %d%%", g_settings.cruise); break;
-      case StationStop::APPROACH: snprintf(b, sizeof b, "APPROACH %d%%", drive::target()); break;
+      case StationStop::CRUISE: snprintf(b, sizeof b, "CRUISE %d%%", g_settings.cruise_of(g_sel)); break;
+      case StationStop::APPROACH: snprintf(b, sizeof b, "APPROACH %d%%", drive::target(g_sel)); break;
       case StationStop::STOPPING: snprintf(b, sizeof b, "STOPPING"); break;
       case StationStop::WAIT:
-        snprintf(b, sizeof b, "WAIT %ds", int(st.wait_left_s() + 0.5f));
+        if (p.key() == kGateKey) snprintf(b, sizeof b, "HOLD");
+        else snprintf(b, sizeof b, "WAIT %ds", int(st.wait_left_s() + 0.5f));
         col = GREEN;
         break;
     }
     put(6, y, b, col);
     if (p.key() >= 0) stop_name(b, sizeof b, p.key(), p.distance());
-    else snprintf(b, sizeof b, g_pipe.gloc.sure() ? "no stop ahead" : "not sure where");
+    else snprintf(b, sizeof b, pipe.gloc.sure() ? "no stop ahead" : "not sure where");
     put(W - 6, y, b, p.key() >= 0 ? WHITE : GREY, 2);
   }
   small();
@@ -867,23 +893,24 @@ void draw_auto() {
   // the speed model: cm/s per motor volt (per % with an old controller),
   // offset, curves learned, the motor voltage now; and whether it moves the
   // train on the map
-  const SpeedModel& m = g_pipe.speed;
-  const bool volts = drive::power_mode();
+  const SpeedModel& m = pipe.speed;
+  const bool volts = drive::power_mode(g_sel);
   const float per_v = 100.0f / (trainlink::kNominalMv / 1000.0f);  // % of 9 V per volt
   if (m.ready() && volts)
     snprintf(b, sizeof b, "speed %.1fcm/s/V %+.0f n%d %.1fV %s", m.k() * per_v, m.c(),
-             m.samples(), g_pipe.drive_level() / per_v, g_pipe.speed_from_drive() ? "in use" : "");
+             m.samples(), pipe.drive_level() / per_v, pipe.speed_from_drive() ? "in use" : "");
   else if (m.ready())
     snprintf(b, sizeof b, "speed %.2f/%% %+.0f (n %d) %s", m.k(), m.c(), m.samples(),
-             g_pipe.speed_from_drive() ? "in use" : "");
+             pipe.speed_from_drive() ? "in use" : "");
   else
     snprintf(b, sizeof b, "speed: learning (%d curves)", m.samples());
-  put(6, 151, b, g_pipe.speed_from_drive() ? CYAN : GREY);
+  put(6, 151, b, pipe.speed_from_drive() ? CYAN : GREY);
   normal();
-  button(AU_CAL, drive::cal_active() ? "END" : "CAL", drive::cal_active() ? YELLOW : MID,
-         drive::cal_active() || (drive::linked() && drive::hub().connected), drive::cal_active() ? BLACK : WHITE);
+  button(AU_CAL, drive::cal_active(g_sel) ? "END" : "CAL", drive::cal_active(g_sel) ? YELLOW : MID,
+         drive::cal_active(g_sel) || (drive::hub_ok(g_sel)), drive::cal_active(g_sel) ? BLACK : WHITE);
   const bool ask = g_clr_spd_ms && millis() - g_clr_spd_ms < 3000;
   button(AU_CLR, ask ? "SURE?" : "CLR", ask ? RED : DKRED);
+  put(6, NAV_Y - 18, drive::pair_text().c_str(), drive::pair_active() ? pair_color() : ORANGE);
   if (drive::enabled()) draw_drive();
 }
 
@@ -893,6 +920,16 @@ void auto_step(int& v, int d, int lo, int hi) {
 }
 
 void auto_touch(int x, int y) {
+  if (!g_replay.loaded && AU_SEL.in(x, y)) {
+    g_sel = !g_sel;
+    g_clr_spd_ms = 0;
+    return;
+  }
+  if (!g_replay.loaded && AU_PAIR.in(x, y)) {
+    if (drive::pair_active()) drive::pair_end();
+    else if (drive::enabled()) drive::pair_start(!nodes::online());
+    return;
+  }
   bool changed = true;
   if (AU_STN.in(x, y)) g_settings.auto_station = !g_settings.auto_station;
   else if (AU_SPLIT.in(x, y)) g_settings.auto_split = !g_settings.auto_split;
@@ -903,35 +940,35 @@ void auto_touch(int x, int y) {
     return;
   }
   if (AU_CAL.in(x, y)) {
-    if (drive::cal_active()) drive::stop_cal();
-    else drive::start_cal();
+    if (drive::cal_active(g_sel)) drive::stop_cal(g_sel);
+    else drive::start_cal(g_sel);
     return;
   }
   if (AU_CLR.in(x, y)) {
     if (g_clr_spd_ms && millis() - g_clr_spd_ms < 3000) {
-      drive::forget_model();
+      drive::forget_model(g_sel);
       g_clr_spd_ms = 0;
     } else {
       g_clr_spd_ms = millis();
     }
     return;
   }
-  if (AU_CM.in(x, y)) auto_step(g_settings.cruise, -5, 5, 100);
-  else if (AU_CP.in(x, y)) auto_step(g_settings.cruise, +5, 5, 100);
+  if (AU_CM.in(x, y)) auto_step(g_settings.cruise_of(g_sel), -5, 5, 100);
+  else if (AU_CP.in(x, y)) auto_step(g_settings.cruise_of(g_sel), +5, 5, 100);
   else if (AU_GM.in(x, y)) auto_step(g_settings.stop_gap_cm, -5, 0, 50);
   else if (AU_GP.in(x, y)) auto_step(g_settings.stop_gap_cm, +5, 0, 50);
   else if (AU_WSM.in(x, y)) auto_step(g_settings.wait_switch_s, -1, 0, 120);
   else if (AU_WSP.in(x, y)) auto_step(g_settings.wait_switch_s, +1, 0, 120);
   else if (AU_WTM.in(x, y)) auto_step(g_settings.wait_station_s, -5, 0, 300);
   else if (AU_WTP.in(x, y)) auto_step(g_settings.wait_station_s, +5, 0, 300);
-  else if (drive::power_mode() && AU_LM.in(x, y))
-    drive::set_limits(drive::limit_min() - 5, drive::limit_max());
-  else if (drive::power_mode() && AU_LP.in(x, y))
-    drive::set_limits(std::min(drive::limit_min() + 5, drive::limit_max()), drive::limit_max());
-  else if (drive::power_mode() && AU_HM.in(x, y))
-    drive::set_limits(drive::limit_min(), std::max(drive::limit_max() - 5, drive::limit_min()));
-  else if (drive::power_mode() && AU_HP.in(x, y))
-    drive::set_limits(drive::limit_min(), drive::limit_max() + 5);
+  else if (drive::power_mode(g_sel) && AU_LM.in(x, y))
+    drive::set_limits(drive::limit_min(g_sel) - 5, drive::limit_max(g_sel), g_sel);
+  else if (drive::power_mode(g_sel) && AU_LP.in(x, y))
+    drive::set_limits(std::min(drive::limit_min(g_sel) + 5, drive::limit_max(g_sel)), drive::limit_max(g_sel), g_sel);
+  else if (drive::power_mode(g_sel) && AU_HM.in(x, y))
+    drive::set_limits(drive::limit_min(g_sel), std::max(drive::limit_max(g_sel) - 5, drive::limit_min(g_sel)), g_sel);
+  else if (drive::power_mode(g_sel) && AU_HP.in(x, y))
+    drive::set_limits(drive::limit_min(g_sel), drive::limit_max(g_sel) + 5, g_sel);
   else if (drive::enabled()) drive_touch(x, y);
 }
 
@@ -1161,22 +1198,26 @@ void tag_link() {
 
 void drive_touch(int x, int y) {
   if (DRV_HUB.in(x, y)) {
-    drive::set_auto(false);  // the other train is the knob's again
-    g_settings.drive_hub = g_settings.drive_hub % trainlink::kMaxHubs + 1;
+    drive::set_auto(false, g_sel);  // the other train is the knob's again
+    g_settings.hub(g_sel) = g_settings.hub(g_sel) % trainlink::kMaxHubs + 1;
     app_settings_changed();
     return;
   }
-  if (!drive::linked() || !drive::hub().connected) return;
-  if (drive::program() && (DRV_MINUS.in(x, y) || DRV_PLUS.in(x, y))) {
+  if (drive::pair_active() && DRV_STOP.in(x, y)) {  // both, whatever this one's hub does
+    drive::stop(g_sel);
+    return;
+  }
+  if (!drive::hub_ok(g_sel)) return;
+  if (drive::program(g_sel) && (DRV_MINUS.in(x, y) || DRV_PLUS.in(x, y))) {
     // the stop program drives: -/+ change its cruise speed
-    g_settings.cruise = std::max(5, std::min(100, g_settings.cruise + (DRV_PLUS.in(x, y) ? 5 : -5)));
+    g_settings.cruise_of(g_sel) = std::max(5, std::min(100, g_settings.cruise_of(g_sel) + (DRV_PLUS.in(x, y) ? 5 : -5)));
     app_settings_changed();
     return;
   }
-  if (DRV_STOP.in(x, y)) drive::stop();
-  else if (DRV_MINUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) - 5);
-  else if (DRV_PLUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) + 5);
-  else if (DRV_AUTO.in(x, y)) drive::set_auto(drive::held() || !drive::is_auto());
+  if (DRV_STOP.in(x, y)) drive::stop(g_sel);
+  else if (DRV_MINUS.in(x, y)) drive::set_target((drive::is_auto(g_sel) ? drive::target(g_sel) : drive::hub(g_sel).effective) - 5, g_sel);
+  else if (DRV_PLUS.in(x, y)) drive::set_target((drive::is_auto(g_sel) ? drive::target(g_sel) : drive::hub(g_sel).effective) + 5, g_sel);
+  else if (DRV_AUTO.in(x, y)) drive::set_auto(drive::held(g_sel) || !drive::is_auto(g_sel), g_sel);
 }
 
 // Long press on the frozen map: the station at the nearest track point, or

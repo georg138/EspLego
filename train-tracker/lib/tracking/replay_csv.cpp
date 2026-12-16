@@ -20,6 +20,12 @@ bool read_csv(FILE* f, CsvRun* run) {
         run->drv.push_back({dt_us + kLeadUs, known != 0, pct, level});
       continue;
     }
+    if (strncmp(line, "#drvb,", 6) == 0) {
+      float level = -1;
+      if (sscanf(line + 6, "%lld,%d,%d,%f", &dt_us, &known, &pct, &level) >= 3)
+        run->drv_b.push_back({dt_us + kLeadUs, known != 0, pct, level});
+      continue;
+    }
     if (strncmp(line, "#cal,", 5) == 0) {
       run->have_cal = sscanf(line + 5, "%f,%f,%f,%f,%f,%f", &run->cal[0], &run->cal[1],
                              &run->cal[2], &run->cal[3], &run->cal[4], &run->cal[5]) == 6;
@@ -83,9 +89,15 @@ bool calibrate_b_for_replay(Pipeline& p, const CsvRun& run) {
   return calibrate(p, run.samples_b, run.have_cal_b, run.cal_b);
 }
 
+static void apply(Pipeline& p, const std::vector<CsvRun::Drv>& d, size_t* di, int64_t t_us) {
+  for (; *di < d.size() && d[*di].t_us <= t_us; ++*di)
+    p.set_drive(d[*di].known, d[*di].pct, d[*di].level);
+}
 void apply_drive(Pipeline& p, const CsvRun& run, size_t* di, int64_t t_us) {
-  for (; *di < run.drv.size() && run.drv[*di].t_us <= t_us; ++*di)
-    p.set_drive(run.drv[*di].known, run.drv[*di].pct, run.drv[*di].level);
+  apply(p, run.drv, di, t_us);
+}
+void apply_drive_b(Pipeline& p, const CsvRun& run, size_t* di, int64_t t_us) {
+  apply(p, run.drv_b, di, t_us);
 }
 
 bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each) {
@@ -105,13 +117,14 @@ bool replay_csv_fleet(Fleet& f, FILE* file, const FleetStep& each) {
   if (!read_csv(file, &run) || !calibrate_for_replay(f.train(0), run)) return false;
   const bool have_b = !run.samples_b.empty();
   if (have_b && !calibrate_b_for_replay(f.train(1), run)) return false;
-  size_t ia = 0, ib = 0, di = 0;
+  size_t ia = 0, ib = 0, di = 0, dib = 0;
   while (ia < run.samples.size() || ib < run.samples_b.size()) {
     // the earlier one next (A first on a tie)
     const bool a = ib >= run.samples_b.size() ||
                    (ia < run.samples.size() && run.samples[ia].t_us <= run.samples_b[ib].t_us);
     const Sample& s = a ? run.samples[ia++] : run.samples_b[ib++];
     if (a) apply_drive(f.train(0), run, &di, s.t_us);
+    else apply_drive_b(f.train(1), run, &dib, s.t_us);
     f.feed(a ? 0 : 1, s);
     if (each) each(f, a ? 0 : 1, s);
   }

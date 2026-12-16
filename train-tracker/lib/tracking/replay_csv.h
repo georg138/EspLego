@@ -35,6 +35,7 @@ struct CsvRun {
   // Train B (a second node's IMU, recorded into the same file): "#b,<the CSV columns>" lines
   // and a "#calb,..." line. Readers that do not know them skip them as comments.
   std::vector<Sample> samples_b;
+  std::vector<Drv> drv_b;  // "#drvb,..." lines: its speed setting
   float cal_b[6] = {};
   bool have_cal_b = false;
 };
@@ -46,6 +47,7 @@ bool calibrate_for_replay(Pipeline& p, const CsvRun& run);
 bool calibrate_b_for_replay(Pipeline& p, const CsvRun& run);  // the same for train B
 // Applies the "#drv" events due by t_us; *di is the caller's cursor.
 void apply_drive(Pipeline& p, const CsvRun& run, size_t* di, int64_t t_us);
+void apply_drive_b(Pipeline& p, const CsvRun& run, size_t* di, int64_t t_us);
 
 using ReplayStep = std::function<void(const Pipeline&, const Sample&)>;
 bool replay_csv(Pipeline& p, FILE* f, const ReplayStep& each = nullptr);

@@ -37,7 +37,10 @@ void push(const tracking::Sample& s);   // main loop, only while recording()
 // stream: a "#drv,<t>,<known>,<pct>" line. replay_next() returns it as a
 // sample with gx NaN, gy known, gz pct.
 void push_b(const tracking::Sample& s);  // main loop, only while recording()
-void push_drive(int64_t t_us, bool known, int pct, float level);
+void push_drive(int64_t t_us, bool known, int pct, float level, int train = 0);  // B: "#drvb"
+// Two trains running together: "#x,<t>,<state>,<holder>,<what A does>,<what B does>" (coord's
+// State, the train in the first crossing or -1, Why). Only for reading; replays skip it.
+void push_pair(int64_t t_us, int state, int holder, int why_a, int why_b);
 const char* rec_name();
 uint32_t rec_bytes();
 uint32_t rec_seconds();

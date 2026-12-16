@@ -88,7 +88,7 @@ bool active() {
   return tag || servo::powered() || !g_pipe.yaw.stationary() ||
          (nodes::online() && !g_fleet.train(1).yaw.stationary()) || M5.Touch.getCount() > 0 || sdlog::recording() ||
          g_replay.loaded || net::ota_active() || web::busy() || power::usb() ||
-         (drive::linked() && drive::is_auto());
+         (drive::linked() && (drive::is_auto() || drive::is_auto(1) || drive::pair_active()));
 }
 
 }  // namespace

@@ -22,9 +22,17 @@ struct Settings {
   // Driving through the knob controller (src/drive, MAP): this train's hub
   // (1..5) and the AUTO cruise speed.
   int drive_hub = 2;
-  // Train B's hub (the node on the second train); AUTO/drive is train A's only for now.
+  // Train B's hub (the node on the second train); the same as train A's: none.
   int drive_hub_b = 3;
   int cruise = 30;
+  int cruise_b = 30;
+  int hub(int t) const { return t == 0 ? drive_hub : drive_hub_b; }
+  int& hub(int t) { return t == 0 ? drive_hub : drive_hub_b; }
+  int cruise_of(int t) const { return t == 0 ? cruise : cruise_b; }
+  int& cruise_of(int t) { return t == 0 ? cruise : cruise_b; }
+  // How far each train reaches from its sensor (cm), for the crossings.
+  int nose_cm[2] = {15, 15};
+  int tail_cm[2] = {15, 15};
   // AUTO stops (AUTO screen): at the station (set on MAP), before switches
   // entered at the points end (split) / at an exit (trail); waits, and how
   // far before a switch.

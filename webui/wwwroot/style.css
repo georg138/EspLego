@@ -1,4 +1,4 @@
-:root {
+:root { --trainb: #c23ad6;
   --bg: #f6f7f9; --fg: #1d2330; --muted: #6b7385; --card: #fff; --line: #d9dde5; --accent: #2563eb;
   --danger: #c0392b; --ok: #1a8f4a; --warn: #b7791f;
   --k0: #444; --k1: #0891b2; --k2: #ea7c1a; --k3: #d4a017; --k4: #aab;
@@ -28,6 +28,9 @@ svg.chart { width: 100%; height: 150px; display: block; margin-top: 8px; }
 .map .sw { fill: var(--k3); }
 .map .station { fill: var(--ok); stroke: var(--fg); stroke-width: 1; }
 .map .train { fill: var(--danger); stroke: var(--bg); stroke-width: 1; }
+.map .b .train { fill: var(--trainb); }
+.map .b .train.unsure { fill: none; stroke: var(--trainb); }
+.map .sw.held-a { fill: var(--danger); r: 7; } .map .sw.held-b { fill: var(--trainb); r: 7; }
 .map .train.unsure { fill: none; stroke: var(--danger); stroke-width: 2; }
 .map .hit { cursor: crosshair; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0; }

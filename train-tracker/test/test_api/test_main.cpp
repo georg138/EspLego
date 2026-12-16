@@ -130,6 +130,18 @@ void test_cmd_parse() {
   TEST_ASSERT_TRUE(parse_command("rec start", &c));
   TEST_ASSERT_EQUAL_INT(1, c.a);
   TEST_ASSERT_TRUE(parse_command("lapmark", &c));
+  TEST_ASSERT_TRUE(parse_command("pair virtual", &c));
+  TEST_ASSERT_EQUAL_INT(Command::PAIR, c.type);
+  TEST_ASSERT_EQUAL_INT(1, c.a);
+  TEST_ASSERT_TRUE(parse_command("b cruise 45", &c));
+  TEST_ASSERT_EQUAL_INT(Command::CRUISE, c.type);
+  TEST_ASSERT_EQUAL_INT(1, c.train);
+  TEST_ASSERT_EQUAL_INT(45, c.a);
+  TEST_ASSERT_TRUE(parse_command("b size 12 18", &c));
+  TEST_ASSERT_EQUAL_INT(18, c.b);
+  TEST_ASSERT_FALSE(parse_command("b map clear", &c));
+  TEST_ASSERT_FALSE(parse_command("b", &c));
+  TEST_ASSERT_FALSE(parse_command("pair", &c));
   TEST_ASSERT_TRUE(parse_command("layout load abc\ndef\n", &c));
   TEST_ASSERT_EQUAL_INT(Command::LAYOUT_LOAD, c.type);
   TEST_ASSERT_EQUAL_STRING("abc\ndef\n", c.text.c_str());
@@ -178,7 +190,7 @@ void test_trains_json() {
   fill_trains(f, &s);
   s.trains[1].online = true;
   s.trains[1].hub = 3;
-  s.trains[1].battery_mv = 3987;
+  s.trains[1].node_battery_mv = 3987;
   s.trains[1].speed_cms = NAN;
   j = state_json(s);
   TEST_ASSERT_TRUE_MESSAGE(JsonCheck::valid(j), j.c_str());

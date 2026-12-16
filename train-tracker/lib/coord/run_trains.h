@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <vector>
 
 #include "crossing.h"
@@ -57,7 +58,10 @@ class RunTrains {
 
   void set_params(const Params& p) { p_ = p; }
   // False (problem() says why) when it cannot start.
+  // One size more than trains: the last one is a virtual train, driving an imagined round on a
+  // loop that goes with the first one's (to try the waiting with a single train).
   bool start(const std::vector<RunIn>& in, const std::vector<TrainSize>& size);
+  bool has_virtual() const { return virtual_; }
   bool go(const std::vector<RunIn>& in);  // PLACE: train starting() stands before its switch
   void stop();                    // off: the trains are the caller's again
   void pause(bool on) { paused_ = on; }  // all stand, keeping what they hold
@@ -73,6 +77,10 @@ class RunTrains {
   const Crossing& crossing() const { return x_; }
   Crossing& crossing() { return x_; }
   const ZoneMap& zones() const { return zones_; }
+  // Who holds the zone switch sw is in (-1: nobody, or in none).
+  int switch_holder(int sw) const;
+  // What is going on, one line ("A crossing, B waits 12cm"), and what to do after a problem.
+  std::string text() const;
   // A switch both loops reach at its points but leave by different exits, or -1.
   static int switch_conflict(const tracking::LoopPath& a, const tracking::LoopPath& b);
 
@@ -112,6 +120,8 @@ class RunTrains {
   float gone_cm_ = 0;                      // driven since
   std::vector<ZonePass> before_;           // every switch on its loop
   bool gate_set_ = false;
+  bool virtual_ = false;
+  float virtual_pos_ = 0;
 };
 
 }  // namespace coord

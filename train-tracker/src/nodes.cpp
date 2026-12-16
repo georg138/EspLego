@@ -154,6 +154,8 @@ void loop() {
 bool pop(tracking::Sample& s) { return g_ring.pop(s); }
 bool online() { return g_seen && millis() - g_last_rx_ms < kOnlineMs; }
 
+bool streaming() { return g_seen && millis() - g_last_rx_ms < 500; }
+
 Info info() {
   Info i;
   i.online = online();

@@ -56,6 +56,11 @@ bool parse_command(const std::string& line_in, Command* cmd) {
   }
   if (!cur.empty()) w.push_back(cur);
   if (w.empty()) return false;
+  const bool for_b = w[0] == "b";
+  if (for_b) {
+    w.erase(w.begin());
+    if (w.empty()) return false;
+  }
   const std::string& c = w[0];
   const size_t n = w.size();
   Command r;
@@ -115,6 +120,22 @@ bool parse_command(const std::string& line_in, Command* cmd) {
   } else if (c == "lapmark" && n == 1) {
     r.type = Command::LAPMARK;
     ok = true;
+  } else if (c == "size" && n == 3) {
+    r.type = Command::SIZE;
+    ok = to_int(w[1], 0, 60, &r.a) && to_int(w[2], 0, 100, &r.b);
+  } else if (c == "pair" && n == 2) {
+    r.type = Command::PAIR;
+    r.a = -1;
+    const char* k[] = {"start", "virtual", "go", "stop", "off"};
+    for (int i = 0; i < 5; i++)
+      if (w[1] == k[i]) r.a = i;
+    ok = r.a >= 0;
+  }
+  if (for_b) {  // only what belongs to a train
+    r.train = 1;
+    ok = ok && (r.type == Command::AUTO || r.type == Command::TARGET || r.type == Command::STOP ||
+                r.type == Command::CRUISE || r.type == Command::HUB || r.type == Command::LIMITS ||
+                r.type == Command::CAL || r.type == Command::MODEL_FORGET || r.type == Command::SIZE);
   }
   if (ok) *cmd = r;
   return ok;

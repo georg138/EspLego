@@ -35,18 +35,17 @@ struct Lock {
   ~Lock() { xSemaphoreGive(g_lock); }
 };
 
-void fill_device(tracking::ApiState* s) {
-  s->uptime_ms = millis();
+void fill_drive(int t, tracking::DriveInfo* s) {
   s->drive_enabled = drive::enabled();
   s->linked = drive::linked();
-  s->is_auto = drive::is_auto();
-  s->held = drive::held();
-  s->program = drive::program();
-  s->target = drive::target();
-  s->drive_hub = g_settings.drive_hub;
-  s->cruise = g_settings.cruise;
-  const auto& h = drive::hub();
-  s->hub_connected = drive::linked() && h.connected;
+  s->is_auto = drive::is_auto(t);
+  s->held = drive::held(t);
+  s->program = drive::program(t);
+  s->target = drive::target(t);
+  s->drive_hub = g_settings.hub(t);
+  s->cruise = g_settings.cruise_of(t);
+  const auto& h = drive::hub(t);
+  s->hub_connected = drive::hub_ok(t);
   s->hub_mode = int(h.mode);
   s->hub_knob = h.knob;
   s->hub_effective = h.effective;
@@ -54,21 +53,36 @@ void fill_device(tracking::ApiState* s) {
   s->battery_mv = h.battery_mv;
   s->hub_min = h.min_power;
   s->hub_max = h.max_power;
-  s->power_mode = drive::power_mode();
-  s->limit_min = drive::limit_min();
-  s->limit_max = drive::limit_max();
-  const auto& sp = drive::stops();
+  s->power_mode = drive::power_mode(t);
+  s->limit_min = drive::limit_min(t);
+  s->limit_max = drive::limit_max(t);
+  const auto& sp = drive::stops(t);
   s->stop_state = int(sp.stop().state());
   s->stop_key = sp.key();
   s->stop_dist_cm = sp.distance();
   s->wait_left_s = sp.stop().wait_left_s();
   s->coast_cm = sp.stop().coast_cm();
-  s->cal_active = drive::cal_active();
-  s->cal_pct = drive::cal_pct();
-  s->cal_step = drive::cal_step();
+  s->cal_active = drive::cal_active(t);
+  s->cal_pct = drive::cal_pct(t);
+  s->cal_step = drive::cal_step(t);
   s->cal_steps = drive::cal_steps();
-  s->cal_done = drive::cal_done_here();
+  s->cal_done = drive::cal_done_here(t);
   s->cal_curves = drive::cal_curves();
+  s->nose_cm = g_settings.nose_cm[t];
+  s->tail_cm = g_settings.tail_cm[t];
+}
+
+void fill_device(tracking::ApiState* s) {
+  s->uptime_ms = millis();
+  fill_drive(0, s);
+  fill_drive(1, &s->trains[1].drive);
+  static const char* const kPair[] = {"off", "start", "place", "run", "fault"};
+  s->pair_state = kPair[int(drive::pair().state())];
+  s->pair_paused = drive::pair().paused();
+  s->pair_text = drive::pair_text();
+  if (drive::pair_active())
+    for (size_t i = 0; i < g_pipe.layout.graph().switches().size(); i++)
+      s->switch_holder.push_back(drive::pair().switch_holder(int(i)));
   s->auto_station = g_settings.auto_station;
   s->auto_split = g_settings.auto_split;
   s->auto_trail = g_settings.auto_trail;
@@ -85,38 +99,39 @@ void fill_device(tracking::ApiState* s) {
 
 // The same actions as the touch screens (ui.cpp), through the same calls.
 void run(const Command& c) {
-  const bool hub_ok = drive::linked() && drive::hub().connected;
+  const int t = c.train;
+  const bool hub_ok = drive::hub_ok(t);
   switch (c.type) {
     case Command::AUTO:
-      if (hub_ok) drive::set_auto(c.a != 0);
+      if (hub_ok) drive::set_auto(c.a != 0, t);
       break;
     case Command::TARGET:
-      if (hub_ok) drive::set_target(c.a);
+      if (hub_ok) drive::set_target(c.a, t);
       break;
     case Command::STOP:
-      if (hub_ok) drive::stop();
+      if (hub_ok || drive::pair_active()) drive::stop(t);
       break;
     case Command::CRUISE:
-      g_settings.cruise = c.a;
+      g_settings.cruise_of(t) = c.a;
       app_settings_changed();
       break;
     case Command::HUB:
-      drive::set_auto(false);  // the other train is the knob's again
-      g_settings.drive_hub = c.a;
+      drive::set_auto(false, t);  // the other train is the knob's again
+      g_settings.hub(t) = c.a;
       app_settings_changed();
       break;
     case Command::LIMITS:
-      if (drive::power_mode()) drive::set_limits(c.a, c.b);
+      if (drive::power_mode(t)) drive::set_limits(c.a, c.b, t);
       break;
     case Command::CAL:
       if (c.a) {
-        if (hub_ok) drive::start_cal();
+        if (hub_ok) drive::start_cal(t);
       } else {
-        drive::stop_cal();
+        drive::stop_cal(t);
       }
       break;
     case Command::MODEL_FORGET:
-      drive::forget_model();
+      drive::forget_model(t);
       break;
     case Command::RULE:
       (c.a == 0 ? g_settings.auto_station : c.a == 1 ? g_settings.auto_split : g_settings.auto_trail) =
@@ -156,6 +171,17 @@ void run(const Command& c) {
     case Command::LAYOUT_LOAD:
       app_load_layout(c.text);
       break;
+    case Command::SIZE:
+      g_settings.nose_cm[t] = c.a;
+      g_settings.tail_cm[t] = c.b;
+      app_settings_changed();
+      break;
+    case Command::PAIR:
+      if (c.a <= 1) drive::pair_start(c.a == 1);
+      else if (c.a == 2) drive::pair_go();
+      else if (c.a == 3) drive::pair_stop();
+      else drive::pair_end();
+      break;
     default:
       break;
   }
@@ -192,7 +218,7 @@ void publish() {
   const nodes::Info ni = nodes::info();
   s.trains[1].online = ni.online;
   s.trains[1].hub = g_settings.drive_hub_b;
-  s.trains[1].battery_mv = ni.battery_mv;
+  s.trains[1].node_battery_mv = ni.battery_mv;
   fill_device(&s);
   s.geo = g_geo_stamp;  // what /api/geometry serves now, not what it would
   std::string j = tracking::state_json(s);

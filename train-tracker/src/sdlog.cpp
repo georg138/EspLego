@@ -37,11 +37,14 @@ tracking::SpscRing<tracking::Sample> g_ring;
 int format_row(char* out, const tracking::Sample& s, int64_t t0) {
   const bool b = (s.t_us & kTrainB) != 0;
   const long long t = static_cast<long long>((s.t_us & ~kTrainB) - t0);
+  if (std::isnan(s.gx)) {
+    if (s.gy >= 2)  // push_pair
+      return snprintf(out, 128, "#x,%lld,%d,%d,%d,%d\n", t, int(s.gz), int(s.ax), int(s.ay), int(s.az));
+    return snprintf(out, 128, "#drv%s,%lld,%d,%d,%.1f\n", b ? "b" : "", t, int(s.gy), int(s.gz), s.ax);
+  }
   if (b)
     return snprintf(out, 128, "#b,%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n", t, s.gx, s.gy, s.gz, s.ax,
                     s.ay, s.az);
-  if (std::isnan(s.gx))
-    return snprintf(out, 128, "#drv,%lld,%d,%d,%.1f\n", t, int(s.gy), int(s.gz), s.ax);
   return snprintf(out, 128, "%lld,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f\n", t, s.gx, s.gy, s.gz, s.ax, s.ay,
                   s.az);
 }
@@ -369,10 +372,22 @@ void push_b(const tracking::Sample& s) {
   m.t_us |= kTrainB;
   g_ring.push(m);
 }
-void push_drive(int64_t t_us, bool known, int pct, float level) {
+void push_pair(int64_t t_us, int state, int holder, int why_a, int why_b) {
   if (!g_rec) return;
   tracking::Sample m;
   m.t_us = t_us;
+  m.gx = NAN;
+  m.gy = 2.0f;
+  m.gz = float(state);
+  m.ax = float(holder);
+  m.ay = float(why_a);
+  m.az = float(why_b);
+  g_ring.push(m);
+}
+void push_drive(int64_t t_us, bool known, int pct, float level, int train) {
+  if (!g_rec) return;
+  tracking::Sample m;
+  m.t_us = train ? t_us | kTrainB : t_us;
   m.gx = NAN;
   m.gy = known ? 1.0f : 0.0f;
   m.gz = float(pct);
@@ -456,13 +471,14 @@ bool replay_next(tracking::Sample& s) {
     *nl = 0;
     char* line = g_rbuf + g_rpos;
     g_rpos = int(nl - g_rbuf) + 1;
-    if (strncmp(line, "#drv,", 5) == 0) {
+    const bool drvb = strncmp(line, "#drvb,", 6) == 0;
+    if (drvb || strncmp(line, "#drv,", 5) == 0) {
       long long t = 0;
       int known = 0, pct = 0;
       float level = -1;  // older recordings: no level
-      if (sscanf(line + 5, "%lld,%d,%d,%f", &t, &known, &pct, &level) >= 3) {
+      if (sscanf(line + (drvb ? 6 : 5), "%lld,%d,%d,%f", &t, &known, &pct, &level) >= 3) {
         s = tracking::Sample{};
-        s.t_us = t;
+        s.t_us = drvb ? t | kTrainB : t;
         s.gx = NAN;
         s.gy = float(known);
         s.gz = float(pct);

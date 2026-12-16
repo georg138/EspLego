@@ -234,8 +234,7 @@ host-tested, **not run on hardware yet** (the StickS3 had not arrived).
   shows `feed()` mean/max microseconds per train (the Phase 0 CPU numbers), the
   node link (packets/s, lost batches, recovered, restarts) and the node's
   battery; its hub number for train B (`drive_hub_b`, NVS) can be set there.
-  Speed control (AUTO, stops, the drive strip) is still train A's only: driving
-  train B from the CoreS3 is the next step. If the node reboots, train B restarts
+  Driving it: see "Two trains taking turns" below. If the node reboots, train B restarts
   (its map position is lost, the shared layout stays).
 - **Recordings:** train B goes into the same `run_NNN.csv` as `#b,<same columns
   as a row>` lines (B's samples on the same clock as A's) and a `#calb,...`
@@ -248,6 +247,58 @@ host-tested, **not run on hardware yet** (the StickS3 had not arrived).
   "on","unsure","x","y","hdg","sure","stationary","speed","heading","route",
   "hubNo","batteryMv"}, {"id":"B",...}]` (display frame of `/api/geometry`,
   which is unchanged).
+
+### Two trains taking turns at the crossing (AUTO screen, web UI)
+
+Each train keeps to its own loop of the figure 8 and they meet the switches from
+opposite ends. The two switches stand points to points, so both loops share that
+stretch: one **crossing**. A train asks for it before it has to brake; while one
+has it, the other stops with its nose 10 cm before it. The first to ask goes first.
+The code (`lib/coord`) takes any number of trains and crossings (one train per
+loop, crossings are found from the map); the hardware side is for two trains.
+
+**Once:**
+- Map with **both loops**, frozen (MAP: FREEZE).
+- CAL for each train's hub (AUTO screen, `train A` / `train B` selects whose speed,
+  min/max, CAL and drive strip are shown).
+- Sensor to nose and to tail of each train: web UI, start value 15 cm each.
+- **Switches:** each train runs out of one switch's branch or straight and into the
+  other one's points. With the upper-loop train entering by switch 1: switch 2 on
+  branch, switch 1 on straight; mirrored the other way round. Neither is moved while
+  driving. Each train pushes through one switch set against it: check by hand that
+  this switch **springs back**, or the other train ends up on the wrong loop.
+
+**Start:**
+1. Put train A on its loop just before its switch (nose about 10 cm away), facing
+   it. Train B off the track or well clear of both loops' switches. Press **2 TRAINS**.
+2. A drives slowly through the crossing, checks that it is on its loop and parks
+   away from the switch. The text then asks for B: put it just before its switch,
+   facing it, and press **GO** (the AUTO button, or the web UI's).
+3. B does the same, then both run at their own cruise speed.
+
+It has to start right before a switch because the loops are symmetric: from the
+gyro alone, the two halves of the lower loop look the same.
+
+**STOP** stops both, **GO** goes on, **END** ends it. Train A's station stop works,
+the timed stops before switches are off. Without train B's node the button reads
+**A + TEST B**: train A alone, waiting for an imagined train B at the crossing.
+
+**What it does when something is wrong**
+
+| Happens | Reaction |
+|---|---|
+| a train's place is lost | the other one finishes crossing and waits before the next; the lost one drives on until found, at most 60 s |
+| both lost, a train on the wrong loop, or in the crossing while the other has it | both stop; the text says what to check; GO starts over from step 1 |
+| train B's node silent for 0.5 s | B stops until it is back |
+| a knob takes a train over, or its hub is off | the other one waits before the crossing; AUTO for that train gives it back |
+
+A train on its **knob cannot be stopped** from here, also not when it drives into
+an occupied crossing. Trains only drive forwards.
+
+API: `pair start|virtual|go|stop|off`, `size NOSE TAIL`, and `b ` before a drive
+command for train B (`b cruise 35`); `/api/state` has `pair` and each train's `drive`.
+Recordings get `#drvb` (B's speed setting) and `#x,<t>,<state>,<holder>,<A>,<B>`
+(`coord::RunTrains::State`, the train in the first crossing, `coord::Why` of each).
 
 ## What is where
 
@@ -263,6 +314,9 @@ host-tested, **not run on hardware yet** (the StickS3 had not arrived).
   pieces, a car with two bogies 12 cm apart, the gyro reading the body's
   heading; it reproduces runs 18/19 through the switch to ~1 deg and covers
   the figure 8 with two switches).
+- `lib/coord/` pure C++17: `zones` (the crossings of given loops), `crossing` (who may
+  enter), `run_trains` (start, run, faults). `test/test_coord` drives two simulated trains
+  with it and compares with where they really are.
 - `lib/node/` the node's pure parts (batching, stillness calibration, sleep clock), `src/node/` its
   firmware (env `sticks3`), `src/nodes` the CoreS3's receiver for train B.
 - `src/imu_task` BMI270 sampling at 200 Hz in its own task; `src/sdlog` CSV

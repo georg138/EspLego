@@ -25,7 +25,13 @@
         <div id="mapnote" class="note"></div></div>
       <div class="panel">
         <div id="status" class="kv"></div>
-        <h3>Drive</h3>
+        <h3>Two trains</h3>
+        <div class="row">
+          <button id="p-start">2 TRAINS</button><button id="p-virtual">A + test B</button>
+          <button id="p-go">GO</button><button id="p-stop" class="danger">STOP both</button><button id="p-off">End</button>
+        </div>
+        <div id="pairmsg" class="note"></div>
+        <h3>Drive <button id="b-sel">Train A</button></h3>
         <div class="row">
           <button id="b-auto">AUTO</button>
           <button id="b-stop" class="danger">STOP</button>
@@ -35,6 +41,8 @@
           &nbsp; target <button data-cmd="target-">-5</button><b id="v-target"></b><button data-cmd="target+">+5</button></div>
         <div class="row">min <button data-cmd="min-">-5</button><b id="v-min"></b><button data-cmd="min+">+5</button>
           &nbsp; max <button data-cmd="max-">-5</button><b id="v-max"></b><button data-cmd="max+">+5</button></div>
+        <div class="row">sensor to nose <button data-cmd="nose-">-1</button><b id="v-nose"></b>cm<button data-cmd="nose+">+1</button>
+          &nbsp; to tail <button data-cmd="tail-">-1</button><b id="v-tail"></b>cm<button data-cmd="tail+">+1</button></div>
         <div class="row"><button id="b-cal">CAL</button><button id="b-forget">forget model</button></div>
         <h3>Stops</h3>
         <div class="row">

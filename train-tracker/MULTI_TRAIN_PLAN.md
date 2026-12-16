@@ -341,13 +341,33 @@ Open items:
   controller link and Wi-Fi, the node's clock drift against the CoreS3's (only differences are
   used), the node's real battery life and the deep-sleep current (PMIC), `qio` flash on the
   StickS3 board definition (no official PlatformIO board yet).
-- Speed control and AUTO for train B (a second `drive` state per train and per-hub models),
-  collision avoidance, more than one node (`nodes` takes node 1 only, `Fleet::kTrains` is 2).
-- Per-train calibration of what `gyro2` stores (only the scale); the station and AUTO stay with
-  train A; the web UI does not draw train B yet (the data is in `trains`).
+- More than one node (`nodes` takes node 1 only, `Fleet::kTrains` is 2).
+- Per-train calibration of what `gyro2` stores (only the scale); the station stays with
+  train A.
 - Standby: the CoreS3 stays awake while train B moves, but a pairing/authentication beyond "first
   MAC wins" is not there.
 - The plan's Waveshare ESP32-S3-Matrix node and phases 2a, 3, 3b, 5-7 are unchanged.
+
+## Status 2026-12-16: two trains taking turns at the crossing
+
+Written, host-tested and building; **not run on hardware** (the StickS3 is not here yet). How to use
+it: README, "Two trains taking turns".
+- `lib/tracking`: a locator can be told its train's loop (`GraphLocator::set_loop`), is started from
+  a known place (`place_on`) and notices the train leaving the loop. The speed model takes curve radii
+  from the map; the station stop coasts by time, so a stop from any speed is learned at once.
+- `lib/coord`: crossings from the map, the rule (N trains, M crossings), start and faults.
+- `src/drive`: a `Train` per hub (AUTO, stops, CAL, model, limits), then the pair on top.
+- Simulated: 30 crossings at each of four speed pairs, waiting nose 8-13 cm before the crossing; B's
+  packets lost, its node restarting, knob takeover, hand push, wrong switch, wrong way round, both
+  silent. The rule alone with 3 and 4 trains on layouts with several crossings.
+
+To do on hardware, in this order:
+1. One train: **A + TEST B**. Measure nose to switch at each stop, and that A restarts.
+2. StickS3: B by knob, packet loss and place on MAP; `feed()` times on INFO.
+3. CAL for B's hub, 2 TRAINS at cruise 30, then faster; then provoke the faults.
+
+For a third train: `Fleet::kTrains` and its named pipelines, the single node in `src/nodes`, the
+`gyro2` / `#b` / `#drvb` formats, the A/B selector. Several trains on one loop need blocks (phase 5).
 
 ## Later phases (after milestone 1; commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 

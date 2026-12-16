@@ -98,7 +98,7 @@ void app_replay_start(const char* name) {
   // frozen: the run is replayed on the frozen layout (test the locating)
   const std::string frozen = g_pipe.frozen() ? g_fleet.save_layout() : std::string();
   g_fleet.reset();
-  g_pipe.set_drive(false, 0);  // the recording's own (#drv lines), if it has any
+  for (int i = 0; i < tracking::Fleet::kTrains; i++) g_fleet.train(i).set_drive(false, 0);  // the recording's own (#drv lines), if it has any
   g_settings.apply(g_fleet);  // new thresholds take effect on every replay
   if (!frozen.empty()) g_fleet.load_layout(frozen);
   snprintf(g_replay.name, sizeof g_replay.name, "%s", name);
@@ -144,7 +144,7 @@ static void replay_step() {
       if (is_b) g_pending.t_us |= sdlog::kTrainB;  // kept for the next round
       break;
     }
-    if (std::isnan(g_pending.gx)) g_pipe.set_drive(g_pending.gy > 0.5f, int(g_pending.gz), g_pending.ax);  // #drv
+    if (std::isnan(g_pending.gx)) g_fleet.train(is_b ? 1 : 0).set_drive(g_pending.gy > 0.5f, int(g_pending.gz), g_pending.ax);  // #drv
     else feed(is_b ? 1 : 0, g_pending);
     g_have_pending = false;
     if (millis() > budget) break;

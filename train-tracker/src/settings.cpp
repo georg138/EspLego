@@ -19,6 +19,11 @@ void Settings::load() {
   drive_hub = p.getInt("dhub", drive_hub);
   drive_hub_b = p.getInt("dhubb", drive_hub_b);
   cruise = p.getInt("cruise", cruise);
+  cruise_b = p.getInt("cruiseb", cruise_b);
+  nose_cm[0] = p.getInt("nosea", nose_cm[0]);
+  nose_cm[1] = p.getInt("noseb", nose_cm[1]);
+  tail_cm[0] = p.getInt("taila", tail_cm[0]);
+  tail_cm[1] = p.getInt("tailb", tail_cm[1]);
   auto_station = p.getBool("astn", auto_station);
   auto_split = p.getBool("asplit", auto_split);
   auto_trail = p.getBool("atrail", auto_trail);
@@ -45,6 +50,11 @@ void Settings::save() const {
   p.putInt("dhub", drive_hub);
   p.putInt("dhubb", drive_hub_b);
   p.putInt("cruise", cruise);
+  p.putInt("cruiseb", cruise_b);
+  p.putInt("nosea", nose_cm[0]);
+  p.putInt("noseb", nose_cm[1]);
+  p.putInt("taila", tail_cm[0]);
+  p.putInt("tailb", tail_cm[1]);
   p.putBool("astn", auto_station);
   p.putBool("asplit", auto_split);
   p.putBool("atrail", auto_trail);

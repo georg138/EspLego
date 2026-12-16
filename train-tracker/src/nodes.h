@@ -19,6 +19,7 @@ bool on_packet(const uint8_t* mac, const uint8_t* data, int len);
 
 bool pop(tracking::Sample& s);  // train B's next sample (main loop)
 bool online();                  // IMU packets in the last 2 s
+bool streaming();               // ... in the last 0.5 s: its train's place is current
 
 struct Info {
   bool online = false;
