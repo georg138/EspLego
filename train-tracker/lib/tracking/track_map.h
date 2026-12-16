@@ -81,6 +81,10 @@ class TrackMap {
   // turns negated, switches facing <-> trailing.
   void reversed(TrackMap* out) const;
 
+  // The same lap started at its curve j (with the straight before it), its first element
+  // heading rot_deg.
+  void started_at(int j, float rot_deg, TrackMap* out) const;
+
   // Text form (a saved layout): appended to out; load reads it from *p and
   // moves *p past it. Positions are recomputed, not stored.
   void save(std::string* out) const;

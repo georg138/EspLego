@@ -513,6 +513,23 @@ void TrackMap::reversed(TrackMap* out) const {
   out->walk(&ex, &ey);
 }
 
+void TrackMap::started_at(int j, float rot_deg, TrackMap* out) const {
+  out->p_ = p_;
+  out->clear();
+  out->rot_deg_ = rot_deg;
+  out->closure_cm_ = closure_cm_;
+  out->diameter_cm_ = diameter_cm_;
+  const int n = int(elems_.size());
+  const int st = straight_before(j), first = st >= 0 ? st : std::max(0, curve_elem(j));
+  for (int i = 0; i < n; i++) {
+    const Elem& e = elems_[(first + i) % n];
+    if (e.curve) out->curve_elem_.push_back(i);
+    out->elems_.push_back(e);
+  }
+  float ex, ey;
+  out->walk(&ex, &ey);
+}
+
 // "map <n> <rot> <closure> <diameter>", then one "e ..." line per element.
 void TrackMap::save(std::string* out) const {
   char b[160];

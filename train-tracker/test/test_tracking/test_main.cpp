@@ -1920,6 +1920,107 @@ static float drive_speed_error(bool use_drive, float* model_v40) {
   return err;
 }
 
+// Laps at 40 %, stopped in lap 5, then (push_cm > 0) pushed on by hand at 20 cm/s with the
+// motor at 0, stood again, and driven on by the motor for the rest.
+struct HandPush {
+  bool sure_before = false, sure_pushed = false, flagged = false, sure_end = false;
+  bool map_kept = false;  // layout version, laps, model unchanged from stop to restart
+  int resure_cm = -1;     // driven after the restart until sure again
+  double end_err = 1e9;   // map position against the truth at the end
+  int routes = 0, trails = 0;
+};
+static HandPush run_hand_push(const TrackPath& lap, double push_cm, double knock_s = 0) {
+  double L = 0;
+  for (const auto& g : lap.segs) L += std::ceil(g.len_cm / 0.1 - 1e-9) * 0.1;  // as CarSim lays it
+  // a run-up on a straight: the radius measurement zeroes itself there
+  TrackPath t;
+  t.straight(8);
+  const double L0 = std::ceil(8 * 12.8 / 0.1 - 1e-9) * 0.1;
+  for (int i = 0; i < 12; i++) t.then(lap);
+  Pipeline p;
+  sim_pipeline(p);
+  GraphLocator::Params gp;
+  gp.straight_factor = 1.0f;
+  p.gloc.set_params(gp);
+  NewTrack::Params np;
+  np.straight_factor = 1.0f;
+  p.fresh.set_params(np);
+  CarSim c;
+  c.speed_cms = 40;
+  HandPush out;
+  const double stop_at = L0 + 5 * L + 130, dt = 1.0 / c.sim.rate_hz, s_ref = L0 + 4 * L + 250;
+  double now = 0, t0 = 0, s0 = 0, s_go = 0;
+  int phase = 0, pct = 40;  // 0 drive, 1 standing, 2 pushed, 3 standing, 4 drive
+  uint32_t ver = 0, laps = 0;
+  int n = 0;
+  bool ref = false;
+  float rx = 0, ry = 0, rh = 0;
+  c.ride(p, t, 3.0f, [&](const Pipeline& q) {
+    Pipeline& w = const_cast<Pipeline&>(q);
+    now += dt;
+    if (!ref && c.s_now >= s_ref) ref = q.gloc.best(&rx, &ry, &rh);
+    if (phase == 0 && c.s_now >= stop_at) phase = 1, pct = 0, t0 = now;
+    if (phase == 1 && now - t0 > 6) {
+      phase = 2, t0 = now, s0 = c.s_now;
+      out.sure_before = q.gloc.sure();
+      ver = q.layout_version(), laps = q.lapfind.laps(), n = q.speed.samples();
+    }
+    if (phase == 2 && (push_cm > 0 ? c.s_now - s0 >= push_cm : now - t0 > knock_s)) phase = 3, t0 = now;
+    if (phase == 3 && now - t0 > 4) {
+      phase = 4, pct = 40, s_go = c.s_now;
+      out.flagged = q.moved_by_hand();
+      out.sure_pushed = q.gloc.sure();
+      out.map_kept = ver == q.layout_version() && laps == q.lapfind.laps() && n == q.speed.samples();
+    }
+    if (phase == 4 && out.resure_cm < 0 && q.gloc.sure()) out.resure_cm = int(c.s_now - s_go);
+    w.set_drive(true, pct);
+    if (phase == 2) c.speed_cms = push_cm > 0 ? 20 : 1;
+    else if (phase == 3) c.speed_cms = 0;
+    else c.speed_cms += (pct - c.speed_cms) * std::min(1.0, dt / 0.6);
+    if (phase == 4 && q.gloc.sure()) {  // against the reference, whole laps on
+      float a = 0, b = 0;
+      const double ahead = L - std::fmod(c.s_now - s_ref, L);  // to the reference
+      double e = 1e9;
+      if (q.gloc.distance_to(rx, ry, +1, 2000, &a)) e = std::fabs(std::remainder(a - ahead, L));
+      if (q.gloc.distance_to(rx, ry, -1, 2000, &b)) e = std::min(e, std::fabs(std::remainder(-b - ahead, L)));
+      out.end_err = e;
+    }
+  });
+  TEST_ASSERT_TRUE(ref);
+  TEST_ASSERT_EQUAL_INT(4, phase);
+  out.sure_end = p.gloc.sure();
+  out.routes = int(p.layout.routes().size());
+  out.trails = int(p.fresh.trails().size());
+  return out;
+}
+
+void test_moved_by_hand_keeps_map() {
+  const TrackPath odd = layout_18_19(false, 1);
+  const TrackPath oval = TrackPath().straight(4).r40(8).straight(4).r40(8);
+  for (const TrackPath* lap : {&odd, &oval})
+    for (double push : {60.0, 250.0}) {
+      const HandPush r = run_hand_push(*lap, push);
+      printf("moved by hand %3.0f cm (%s): flagged %d, sure before %d / pushed %d / end %d, map kept %d, "
+             "sure again after %d cm, off by %.1f cm at the end, %d route(s), %d trail(s)\n",
+             push, lap == &odd ? "odd" : "oval", r.flagged, r.sure_before, r.sure_pushed, r.sure_end,
+             r.map_kept, r.resure_cm, r.end_err, r.routes, r.trails);
+      // (a plain oval looks the same from both halves: only its best place counts)
+      if (lap == &odd) TEST_ASSERT_TRUE(r.sure_before);
+      TEST_ASSERT_TRUE(r.flagged);
+      TEST_ASSERT_FALSE(r.sure_pushed);
+      TEST_ASSERT_TRUE(r.map_kept);
+      TEST_ASSERT_TRUE(r.sure_end);
+      TEST_ASSERT_TRUE(r.end_err < 10);
+      TEST_ASSERT_EQUAL_INT(1, r.routes);
+      TEST_ASSERT_EQUAL_INT(0, r.trails);
+    }
+  // only knocked: still sure where it is
+  const HandPush k = run_hand_push(odd, 0, 0.3);
+  TEST_ASSERT_FALSE(k.flagged);
+  TEST_ASSERT_TRUE(k.sure_pushed);
+  TEST_ASSERT_TRUE(k.sure_end && k.end_err < 10);
+}
+
 void test_drive_speed_locates_stop() {
   float v40 = 0;
   const float with = drive_speed_error(true, &v40);
@@ -2237,6 +2338,7 @@ int main() {
   RUN_TEST(test_speed_follows_battery);
   RUN_TEST(test_auto_stops_at_switch_simulated);
   RUN_TEST(test_drive_speed_locates_stop);
+  RUN_TEST(test_moved_by_hand_keeps_map);
   RUN_TEST(test_replay_csv_edges);
   RUN_TEST(test_fleet_shared_layout_run_022_033);
   RUN_TEST(test_fleet_layout_joined_by_two_trains);

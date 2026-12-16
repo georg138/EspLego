@@ -118,6 +118,10 @@ class Pipeline : public StopSource {
   // controller's scaling runs out) or a changed min/max is followed at once.
   // Negative: unknown, the setting itself stands in.
   void set_drive(bool known, int pct, float level = -1);
+  // Motor off (setting 0, rolled to a stand), yet the train moves: by hand. Nothing driven
+  // that way goes into the map, laps or speeds; the position is unsure until the train has
+  // driven on and is found again. True from the push until the motor runs.
+  bool moved_by_hand() const { return hand_moved_; }
   float drive_level() const { return drv_x_; }
   bool drive_known() const { return drv_known_; }
   // The speed the locator uses now (cm/s, curves; x1.12 on straights).
@@ -157,6 +161,12 @@ class Pipeline : public StopSource {
   float drv_x_ = 0;  // what the model runs on: the level, else |pct|
   int64_t drv_change_us_ = 0;  // when the setting (or knowing it) last changed
   uint32_t speed_learned_ = 0;
+  void check_hand(float dt);
+  bool motor_off_ = false;        // setting 0 and rolled to a stand since
+  bool hand_moved_ = false;
+  float off_moving_s_ = 0;        // motor off: how long not standing still, in a row
+  float off_heading_ = 0;         // heading when the motor was off and the train stood
+  int64_t hand_from_us_ = 0, hand_until_us_ = 0;  // when: curves overlapping it don't count
   uint32_t lapfind_laps_ = 0;
   void locate();
   bool place_on(const TrackMap& m, int newest, float* x, float* y, float* hdg) const;

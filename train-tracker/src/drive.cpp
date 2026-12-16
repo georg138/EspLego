@@ -275,6 +275,10 @@ bool linked() { return g_started && g_rx_ms && millis() - g_rx_ms < kLinkMs; }
 const trainlink::HubState& hub() { return g_hub; }
 
 void set_auto(bool on) {
+  if (on && g_auto && g_held) {  // stopped in AUTO: drive on
+    set_target(g_settings.cruise);
+    return;
+  }
   if (on && !g_auto) g_target = linked() && g_hub.connected ? g_hub.effective : 0;
   g_auto = on;
   g_held = false;

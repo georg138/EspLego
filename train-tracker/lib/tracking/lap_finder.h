@@ -22,6 +22,13 @@ class LapFinder {
   LapFinder() = default;
   explicit LapFinder(const Params& p) : p_(p) {}
 
+  // The curves from here on do not follow on from the ones before (the train was moved by
+  // hand): no lap across the break. laps() keeps counting.
+  void break_run() {
+    c_.clear();
+    period_ = repeats_ = turns_ = since_ = 0;
+  }
+
   // Curves only, in order.
   void on_curve(const Segment& s);
 

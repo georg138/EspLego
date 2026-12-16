@@ -22,6 +22,14 @@ void NewTrack::reset() {
   loop_ = -1;
 }
 
+void NewTrack::lose() {
+  if (st_ == NEW) end_trail();
+  st_ = NONE;
+  loop_ = -1;
+  since_pt_ = err_ = lerr_ = sync_for_ = near_run_ = 0;
+  last_known_ = false;
+}
+
 bool NewTrack::pose(float* x, float* y, float* hdg) const {
   if (st_ == NONE) return false;
   *x = x_;

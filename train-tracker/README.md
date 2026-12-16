@@ -123,7 +123,8 @@ the power where it coasts to the station (learned from each stop: the error is
 the distance left at standstill), wait 10 s (`WAIT 7s`), go on. Only while the
 locator is sure (unsure while approaching: it cruises on and tries next lap).
 At switches the nearest branch counts, so put the station away from switches.
-**STOP** holds the train at 0 until AUTO or +/- again.
+**STOP** holds the train at 0; the AUTO button then reads **GO**: one press drives
+on at the cruise speed (pressed while driving it switches AUTO off).
 
 **AUTO screen (stops):** which stops the program makes, and how:
 - **STATION** (greyed until one is set on MAP), **SPLIT** (before every switch
@@ -161,7 +162,18 @@ the last curve's speed. So slowing, stopping and restarting on a straight
 no longer put the train too far along the map (simulated: 1.8 cm off after a
 slow-down and a 3 s stop, 39.7 cm with the last curve's speed). The AUTO
 screen shows `speed 8.4cm/s/V -6 n7 5.1V in use` (cm/s per motor volt,
-offset, curves, the motor voltage now). **CAL** drives raw motor powers at
+offset, curves, the motor voltage now). 
+
+**Moved by hand:** when the hub is connected, the power is 0 and the train has
+stood still, a longer movement (2.5 s) or a turn (5 deg) can only be a push by
+hand. The position is then unsure, and nothing from the push goes into the map,
+the laps or the speed model. When the motor runs again the train is looked for
+on the whole track (simulated: sure again after 0.6-0.9 m, 1-4 cm off). With
+the hub off or not linked the power is not known, so this cannot tell: press
+FREEZE first. Choose the right hub (H#) too: another, standing hub's 0 would
+make every lap look pushed.
+
+**CAL** drives raw motor powers at
 10, 40, 70 and 100 % of the way from min to max (not battery-scaled: the
 model has the battery voltage; `CAL 52% power 1/2`; 25/40/55/70 % requests
 with an older controller), stops paused, each until 2 curves were learned at it, then cruises

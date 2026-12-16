@@ -81,6 +81,9 @@ class NewTrack {
 
   void set_params(const Params& p) { p_ = p; }
   void reset();
+  // The train was moved by hand: ends the trail being drawn (kept if long enough) and waits
+  // for the locator to be sure again.
+  void lose();
   // One IMU sample. kind: what the train is in now (straight/R40/R56).
   void update(float dt, float heading_deg, float curve_speed_cms, uint8_t kind, bool moving,
               const GraphLocator& g);

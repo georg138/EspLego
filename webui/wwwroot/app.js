@@ -138,6 +138,7 @@ function onState(s) {
   kv($('#status'), rows);
   const ok = d.enabled && d.linked && h.connected;
   $('#b-auto').classList.toggle('on', d.auto);
+  $('#b-auto').textContent = d.auto && d.held ? 'GO' : 'AUTO';  // stopped in AUTO: drive on
   $('#b-auto').disabled = !ok;
   $('#b-stop').disabled = !ok;
   $('#b-hub').textContent = 'Hub ' + d.hubNo;
@@ -180,7 +181,7 @@ document.addEventListener('click', ev => {
     case 'gap+': return send('gap ' + clamp(r.gap + 5, 0, 50));
   }
 });
-$('#b-auto').onclick = () => fresh() && send('auto ' + (st.drive.auto ? 'off' : 'on'));
+$('#b-auto').onclick = () => fresh() && send('auto ' + (st.drive.auto && !st.drive.held ? 'off' : 'on'));
 $('#b-stop').onclick = () => send('stop');
 $('#b-hub').onclick = () => fresh() && send('hub ' + (st.drive.hubNo % 5 + 1));
 $('#b-cal').onclick = () => fresh() && send('cal ' + (st.drive.cal.active ? 'stop' : 'start'));

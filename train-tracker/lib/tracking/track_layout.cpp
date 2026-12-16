@@ -66,7 +66,7 @@ TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   if (!m.valid()) return REFRESHED;
   int i = find(m);
   if (i >= 0) {
-    set_map(i, m);
+    set_map(i, in_phase(m, r_[i].map));
     r_[i].alt_n = 0;
     r_[i].stamp = stamp;
     ++r_[i].seen;
@@ -133,6 +133,35 @@ TrackLayout::AddResult TrackLayout::add(const TrackMap& m, uint32_t stamp) {
   r_.push_back(r);
   rebuild();
   return r_.back().placed ? ADDED : UNPLACED;
+}
+
+// A lap may be found starting at any of its curves (after a switch was thrown, a reboot, the
+// train moved by hand). Where several starts fit (an oval), the one whose straights do best.
+TrackMap TrackLayout::in_phase(const TrackMap& m, const TrackMap& old) {
+  const std::vector<int> cm = curves(m), co = curves(old);
+  const int n = int(cm.size());
+  if (n == 0 || n != int(co.size())) return m;
+  auto before = [](const TrackMap& t, int j) {
+    const int e = t.straight_before(j);
+    return e < 0 ? 0.0f : t.elems()[e].len_cm;
+  };
+  int best = -1;
+  float best_d = 0;
+  for (int r = 0; r < n; r++) {
+    bool same = true;
+    float d = 0;
+    for (int k = 0; k < n && same; k++) {
+      const int j = (r + k) % n;
+      same = key(m.elems()[cm[j]]) == key(old.elems()[co[k]]);
+      d += std::fabs(before(m, j) - before(old, k));
+    }
+    if (same && (best < 0 || d < best_d - 1.0f)) best = r, best_d = d;
+  }
+  const float turned = std::remainder(m.rotation_deg() - old.rotation_deg(), 360.0f);
+  if (best < 0 || (best == 0 && std::fabs(turned) < 90)) return m;
+  TrackMap out;
+  m.started_at(best, old.rotation_deg(), &out);
+  return out;
 }
 
 void TrackLayout::set_map(int i, const TrackMap& m) {

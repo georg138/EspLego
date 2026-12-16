@@ -63,6 +63,12 @@ class GraphLocator {
   // (cm/s, 0 = not known yet).
   void update(float dt, float heading_deg, float speed_cms, bool moving);
 
+  // The train was moved by hand: not sure any more (the last place stays as best()), and once
+  // it moves again it is looked for on the whole track. If the place was sure, its heading
+  // offset still holds (the gyro turned along), so only places facing that way are tried
+  // first: an oval's two halves stay apart.
+  void lose();
+
   bool valid() const { return !hyp_.empty(); }
   bool sure() const { return sure_; }
   // Best hypothesis: layout frame pose, and the run it is on (-1: in a switch).
@@ -116,6 +122,7 @@ class GraphLocator {
   float last_x_ = 0, last_y_ = 0, last_h_ = 0;
   float heading_ = 0;  // latest gyro heading
   bool need_seed_ = false, seed_near_ = false;
+  bool lost_ = false, lost_offset_ok_ = false;  // lose()
   float lost_for_ = 0;
   float unsure_for_ = 0;
 };

@@ -442,6 +442,41 @@ void Pipeline::reset(bool keep_layout) {
   bin_sum_ = 0;
   bin_cnt_ = 0;
   bin_t0_ = 0;
+  motor_off_ = hand_moved_ = false;
+  hand_from_us_ = hand_until_us_ = drv_change_us_ = 0;
+}
+
+// Is the train being moved with its motor off? A knock also ends the stillness, for up to
+// two 1 s blocks, so only a longer movement or a turn counts.
+void Pipeline::check_hand(float dt) {
+  // Rolling out after the setting went to 0: at least 1.5 s (a slow creep can pass for
+  // standing). Pushed on before it ever stood: from 8 s on.
+  constexpr int64_t kRollMinUs = 1500000, kRollMaxUs = 8000000;
+  constexpr float kMoveS = 2.5f, kTurnDeg = 5.0f;
+  if (!drv_known_ || drv_pct_ != 0) {
+    motor_off_ = hand_moved_ = false;
+    return;
+  }
+  if (!motor_off_) {
+    const int64_t off_us = last_t_us_ - drv_change_us_;
+    if (off_us < kRollMinUs || (!yaw.stationary() && off_us < kRollMaxUs)) return;
+    motor_off_ = true;
+    off_moving_s_ = 0;
+    off_heading_ = yaw.heading_deg();
+  }
+  off_moving_s_ = yaw.stationary() ? 0.0f : off_moving_s_ + dt;
+  if (!hand_moved_ && yaw.calibrated() &&
+      (off_moving_s_ > kMoveS || std::fabs(yaw.heading_deg() - off_heading_) > kTurnDeg)) {
+    hand_moved_ = true;
+    hand_from_us_ = last_t_us_;
+    gloc.lose();
+    fresh.lose();
+    lapfind.break_run();
+    recent_.clear();
+    loc_route_ = loc_curve_ = -1;
+    have_last_ = false;
+  }
+  if (hand_moved_) hand_until_us_ = last_t_us_;
 }
 
 void Pipeline::feed(const Sample& s) {
@@ -460,12 +495,14 @@ void Pipeline::feed(const Sample& s) {
                 yaw.yaw_rate_raw_dps());
   if (drv_known_) speed.step(dt, drv_x_);
   const float v_now = speed_now();
-  gloc.update(dt, yaw.heading_deg(), v_now, !yaw.stationary());
+  check_hand(dt);
+  const bool moving = !yaw.stationary() && !hand_moved_;  // by hand: how far is not known
+  gloc.update(dt, yaw.heading_deg(), v_now, moving);
   {
     uint8_t kind = TrackGraph::STRAIGHT;
     if (st != SegType::STRAIGHT) kind = live_radius(nullptr) == Radius::R56 ? TrackGraph::R56 : TrackGraph::R40;
     if (!frozen_) {
-      fresh.update(dt, yaw.heading_deg(), v_now, kind, !yaw.stationary(), gloc);
+      fresh.update(dt, yaw.heading_deg(), v_now, kind, moving, gloc);
       int closed = 0;
       for (const auto& t : fresh.trails()) closed += t.closed;
       if (closed != closed_trails_) {
@@ -477,7 +514,10 @@ void Pipeline::feed(const Sample& s) {
 
   Segment out;
   while (seg.pop(out)) {
-    if (out.type != SegType::STRAIGHT) {
+    // moved by hand (or begun so): listed, but not for the map, laps, speeds
+    const bool by_hand = hand_until_us_ > 0 && out.t_start_us <= hand_until_us_ &&
+                         out.t_start_us + int64_t(out.duration_s * 1e6f) > hand_from_us_;
+    if (out.type != SegType::STRAIGHT && !by_hand) {
       // the curve was closed on this sample, so radius.last_*() belongs to it
       out.radius_cm = radius.last_cm();
       out.radius_cm_valid = radius.last_valid();

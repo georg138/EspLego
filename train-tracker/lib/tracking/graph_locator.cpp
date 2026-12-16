@@ -23,6 +23,7 @@ void GraphLocator::reset() {
   sure_ = false;
   have_last_ = false;
   need_seed_ = false;
+  lost_ = lost_offset_ok_ = false;
 }
 
 void GraphLocator::set_graph(const TrackGraph& g) {
@@ -226,6 +227,12 @@ void GraphLocator::seed(float heading, bool near_last, bool keep) {
   }
 }
 
+void GraphLocator::lose() {
+  if (!lost_) lost_offset_ok_ = sure_;
+  lost_ = true;
+  sure_ = false;
+}
+
 void GraphLocator::update(float dt, float heading, float speed, bool moving) {
   heading_ = heading;
   if (seg_.empty()) return;
@@ -234,6 +241,19 @@ void GraphLocator::update(float dt, float heading, float speed, bool moving) {
     need_seed_ = false;
   }
   if (!moving || dt <= 0) return;
+  if (lost_) {
+    lost_ = false;
+    const bool facing = lost_offset_ok_ && !hyp_.empty();
+    const float off = facing ? hyp_[0].offset : 0.0f;
+    seed(heading, false);
+    if (facing) {
+      std::vector<Hyp> f;
+      for (const Hyp& h : hyp_)
+        if (std::fabs(wrap180(h.offset - off)) < 40.0f) f.push_back(h);
+      if (!f.empty()) hyp_.swap(f);
+    }
+    lost_for_ = unsure_for_ = 0;
+  }
 
   std::vector<Hyp> out;
   std::vector<std::pair<int, int>> nx;

@@ -433,7 +433,9 @@ void draw_drive() {
   button(DRV_MINUS, "-", MID, live);
   button(DRV_STOP, "STOP", RED, live);
   button(DRV_PLUS, "+", MID, live);
-  button(DRV_AUTO, "AUTO", drive::is_auto() ? BLUE : MID, live);
+  // stopped in AUTO: the same button drives on
+  button(DRV_AUTO, drive::is_auto() && drive::held() ? "GO" : "AUTO",
+         drive::is_auto() ? (drive::held() ? GREEN : BLUE) : MID, live);
   const auto& h = drive::hub();
   const int x = DRV_AUTO.x + DRV_AUTO.w + 6, y = DRV_Y + 3;
   if (drive::knob_took_over()) {
@@ -837,7 +839,7 @@ void draw_auto() {
     put(6, y, "no Wi-Fi (secrets.h): no driving", GREY);
   } else if (!drive::program()) {
     if (!drive::is_auto()) put(6, y, "AUTO off: press AUTO below", GREY);
-    else if (drive::held()) put(6, y, "held: press AUTO twice to go", GREY);
+    else if (drive::held()) put(6, y, "stopped: press GO to drive on", GREY);
     else if (g_replay.loaded) put(6, y, "replay: no stops", GREY);
     else put(6, y, stn ? "no stops on" : "no stops on (station: hold MAP)", GREY);
   } else {
@@ -1174,7 +1176,7 @@ void drive_touch(int x, int y) {
   if (DRV_STOP.in(x, y)) drive::stop();
   else if (DRV_MINUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) - 5);
   else if (DRV_PLUS.in(x, y)) drive::set_target((drive::is_auto() ? drive::target() : drive::hub().effective) + 5);
-  else if (DRV_AUTO.in(x, y)) drive::set_auto(!drive::is_auto());
+  else if (DRV_AUTO.in(x, y)) drive::set_auto(drive::held() || !drive::is_auto());
 }
 
 // Long press on the frozen map: the station at the nearest track point, or

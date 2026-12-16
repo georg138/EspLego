@@ -132,6 +132,8 @@ class TrackLayout {
   };
   static std::vector<int> curves(const TrackMap& m);  // curve element indices
   static Key key(const TrackMap::Elem& e);
+  // m started where `old` (the same curves in a circle) starts, so the route's frame stays.
+  static TrackMap in_phase(const TrackMap& m, const TrackMap& old);
   bool place(Route& b, const Route& a);  // b onto placed a
   bool place_by_guide(Route& b, const TrackGraph& g);
   void place_all();
