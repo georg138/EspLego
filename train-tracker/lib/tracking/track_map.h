@@ -89,6 +89,9 @@ class TrackMap {
   // moves *p past it. Positions are recomputed, not stored.
   void save(std::string* out) const;
   bool load(const char** p);
+  // A lap given as pieces (fitted to a photo, lib/tracking/piece_fit): lengths
+  // come from the pieces, positions are walked from the origin heading rot_deg.
+  void set_elems(const std::vector<Elem>& elems, float rot_deg);
 
  private:
   void walk(float* end_x, float* end_y);  // fills x/y/hdg of every element

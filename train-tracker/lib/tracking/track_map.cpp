@@ -557,6 +557,36 @@ bool next_line(const char** p, std::string* line) {
 }
 }  // namespace
 
+void TrackMap::set_elems(const std::vector<Elem>& elems, float rot_deg) {
+  clear();
+  rot_deg_ = rot_deg;
+  for (Elem e : elems) {
+    const float r = e.wide ? p_.r56_cm : p_.r40_cm;
+    if (!e.curve) e.len_cm = e.pieces * p_.piece_cm;
+    else e.len_cm = (e.pair ? kPairLenDeg : e.sw ? kSwitchLenDeg : std::fabs(e.turn_deg)) * kRad * r;
+    if (e.curve) curve_elem_.push_back(int(elems_.size()));
+    elems_.push_back(e);
+  }
+  float ex, ey;
+  walk(&ex, &ey);
+  closure_cm_ = std::sqrt(ex * ex + ey * ey);
+  std::vector<float> px, py;
+  for (int i = 0; i < int(elems_.size()); i++) {
+    const int n = elems_[i].curve ? std::max(2, elems_[i].pieces * 2) : std::max(1, elems_[i].pieces);
+    for (int k = 0; k < n; k++) {
+      float qx, qy, qh;
+      point_at(i, float(k) / n, &qx, &qy, &qh);
+      px.push_back(qx);
+      py.push_back(qy);
+    }
+  }
+  float best = 0;
+  for (size_t a = 0; a < px.size(); a++)
+    for (size_t b = a + 1; b < px.size(); b++)
+      best = std::max(best, (px[b] - px[a]) * (px[b] - px[a]) + (py[b] - py[a]) * (py[b] - py[a]));
+  diameter_cm_ = std::sqrt(best);
+}
+
 bool TrackMap::load(const char** p) {
   clear();
   std::string line;

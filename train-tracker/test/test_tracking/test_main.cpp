@@ -14,6 +14,7 @@
 #include "fleet.h"
 #include "lap_finder.h"
 #include "lap_stats.h"
+#include "piece_fit.h"
 #include "pipeline.h"
 #include "replay_csv.h"
 #include "segmenter.h"
@@ -695,6 +696,59 @@ void test_figure8_lower_loop() {
   TEST_ASSERT_EQUAL_INT(-16, map_turn_pieces(p.map));
   TEST_ASSERT_EQUAL_INT(8, p.map.straight_pieces());
   TEST_ASSERT_TRUE(p.map.closure_cm() < 1.0f);
+}
+
+// The same lap started elsewhere: "s1 L4 s2" == "L4 s2 s1"-style rotations of the element list.
+static bool same_lap(const std::string& a, const std::string& b) {
+  if (a.size() != b.size()) return false;
+  const std::string bb = b + " " + b;
+  return (bb + " ").find(a + " ") != std::string::npos;
+}
+
+// Pieces from a drawing of the figure 8 (as from a photo): both loops fitted together, with
+// noise, the wrong scale and a shear (a photo not quite from above); the same pieces as the
+// track has, in the conventions the learned map uses.
+void test_piece_fit_figure8() {
+  const char* kUpper = "s7 W8 s0 R1k s0 P2 s0 R1k s1 L4 s2 L4";  // as TrackMap reads the lap
+  const char* kLower = "s4 R8 s4 R8";
+  struct Case {
+    float scale, shear, noise;
+  };
+  // (noise: independent per cm, more than a photo's skeleton shows after its thinning)
+  for (const Case& c : {Case{1.0f, 0.0f, 0.0f}, Case{0.93f, 0.0f, 0.4f}, Case{1.06f, 0.02f, 0.5f},
+                        Case{1.0f, 0.03f, 0.3f}}) {
+    std::vector<FitPt> marks;
+    // the switches' points: both at the junction, where both laps start
+    const auto up = drawing(fig8_upper(), c.scale, c.shear, c.noise, 3, {0.5f}, &marks);
+    const auto lo = drawing(fig8_lower(), c.scale, c.shear, c.noise, 4);
+    const auto r = fit_loops({up, lo}, marks);
+    char msg[200];
+    snprintf(msg, sizeof msg, "scale %.2f shear %.2f noise %.1f: upper %s / lower %s (k %.3f, rms %.1f %.1f)",
+             c.scale, c.shear, c.noise, describe(r[0].map).c_str(), describe(r[1].map).c_str(),
+             r[0].scale, r[0].rms_cm, r[1].rms_cm);
+    printf("%s\n", msg);
+    TEST_ASSERT_TRUE_MESSAGE(r[0].ok && r[1].ok, msg);
+    TEST_ASSERT_TRUE_MESSAGE(same_lap(kUpper, describe(r[0].map)), msg);
+    TEST_ASSERT_TRUE_MESSAGE(same_lap(kLower, describe(r[1].map)), msg);
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.02f, 1.0f / c.scale, r[0].scale, msg);
+    TEST_ASSERT_TRUE_MESSAGE(r[0].closure_cm < 0.5f && r[1].closure_cm < 0.5f, msg);
+    TEST_ASSERT_TRUE_MESSAGE(r[0].rms_cm < 2.0f && r[1].rms_cm < 2.0f, msg);
+  }
+}
+
+// The fitted pieces are the ones the learned map reads from driving the loop.
+void test_piece_fit_matches_learned_map() {
+  TrackPath t;
+  for (int i = 0; i < 5; i++) t.then(fig8_upper());
+  t.switch_facing(1).straight(3);
+  Pipeline p;
+  sim_pipeline(p);
+  CarSim c;
+  c.ride(p, t);
+  std::vector<FitPt> marks;
+  const auto r = fit_loop(drawing(fig8_upper(), 1.0f, 0.0f, 0.5f, 5, {0.5f}, &marks), marks);
+  printf("learned %s, fitted %s (k %.3f rms %.2f)\n", describe(p.map).c_str(), describe(r.map).c_str(), r.scale, r.rms_cm);
+  TEST_ASSERT_TRUE(same_lap(describe(p.map), describe(r.map)));
 }
 
 // Switching loops every lap: one switch diverging, one straight at each
@@ -2474,6 +2528,8 @@ int main() {
   RUN_TEST(test_figure8_upper_loop);
   RUN_TEST(test_figure8_lower_loop);
   RUN_TEST(test_figure8_alternating);
+  RUN_TEST(test_piece_fit_figure8);
+  RUN_TEST(test_piece_fit_matches_learned_map);
   RUN_TEST(test_recorded_run_022_figure8);
   RUN_TEST(test_layout_combines_run_022);
   RUN_TEST(test_layout_combines_simulated_figure8);

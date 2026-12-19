@@ -11,8 +11,10 @@
 #pragma once
 #include <cmath>
 #include <functional>
+#include <random>
 #include <vector>
 
+#include "piece_fit.h"
 #include "sim.h"
 
 struct TrackPath {
@@ -46,6 +48,43 @@ struct TrackPath {
 
   static constexpr double kDeg = 3.14159265358979 / 180.0;
 };
+
+// The track's centre line as a drawing (as lib/photo would give it): a point every 1 cm,
+// x scale, x += shear * y, Gaussian noise; the points at arc lengths `at` (negative: from
+// the end) go to *marks, without noise.
+inline std::vector<tracking::FitPt> drawing(const TrackPath& t, float scale, float shear,
+                                            float noise, unsigned seed, std::vector<float> at = {},
+                                            std::vector<tracking::FitPt>* marks = nullptr) {
+  std::mt19937 rng(seed);
+  std::normal_distribution<float> nd(0.0f, noise > 0 ? noise : 1.0f);
+  double len = 0;
+  for (const auto& g : t.segs) len += g.len_cm;
+  for (auto& a : at)
+    if (a < 0) a += float(len);
+  std::vector<tracking::FitPt> v;
+  double x = 0, y = 0, h = 0.3, s = 0;
+  auto out = [&](double px, double py) {
+    return tracking::FitPt{float(px * scale + shear * py), float(py * scale)};
+  };
+  for (const auto& g : t.segs)
+    for (double d = 0; d < g.len_cm; d += 1.0) {
+      const double st = std::min(1.0, g.len_cm - d);
+      for (float a : at)
+        if (marks && s <= a && s + st > a) marks->push_back(out(x, y));
+      const double hm = h + g.curv * st / 2;
+      x += std::cos(hm) * st;
+      y += std::sin(hm) * st;
+      h += g.curv * st;
+      s += st;
+      tracking::FitPt p = out(x, y);
+      if (noise > 0) {
+        p.x += nd(rng);
+        p.y += nd(rng);
+      }
+      v.push_back(p);
+    }
+  return v;
+}
 
 struct CarSim {
   Sim sim;
