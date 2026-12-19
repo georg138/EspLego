@@ -300,6 +300,51 @@ command for train B (`b cruise 35`); `/api/state` has `pair` and each train's `d
 Recordings get `#drvb` (B's speed setting) and `#x,<t>,<state>,<holder>,<A>,<B>`
 (`coord::RunTrains::State`, the train in the first crossing, `coord::Why` of each).
 
+### A map from a photo (web UI, Map tab)
+
+Instead of driving every loop until it is learned, take one photo of the layout and
+let the web UI build the map from it: both loops of the figure 8 at once, with the
+real geometry.
+
+**Taking the photo:** the whole layout in the picture, from as high up as you can
+(standing on a chair, phone held level), in even light without hard shadows, and
+nothing lying on the track (trains, boxes, cables). A tilt of 10-15 deg is
+corrected; much more costs accuracy.
+
+**In the web UI** (Map tab, "From a photo"): choose the photo. The page shrinks it to
+1600 px and the server finds the track, measures the tilt and the scale from the
+track's width (8 studs, 6.4 cm), finds the switches and fits LEGO pieces to every
+loop a train can drive. About a second later the photo shows what was found: the
+track tinted blue, the fitted pieces in their colours (straight grey, R40 blue, R56
+orange, switch yellow) and a dot at each switch's points. The list beside it gives
+each loop's pieces and how far they are from the photo (under 1 cm is good).
+
+**Corrections**, each one runs the search again:
+- *Click: track* / *Click: floor*: when the track was mixed up with the floor, click
+  a piece of track and a bit of floor (several of each if the light varies).
+- *Brush: floor*: paint out what is not track (a train left on it, a box).
+  *Brush: track*: paint over gaps (under a bridge, a dark shadow).
+- *Click: turn a switch*: a switch whose points face the wrong way.
+- *track width*: other track than LEGO's 8-stud one.
+- *Undo* / *Reset*.
+
+"Track ends" in the note means a loop does not close there (a gap, or something on
+the track). When the pieces look right, give it a name and press **Save as layout**;
+then **Push to device** in Saved layouts. The device loads it frozen, keeps its gyro
+scale, and MAP reads **from photo** until a train has driven 3 m on it. Drive one lap
+in AUTO and check that the train is found on its loop (MAP "on track") and stops
+before the switches where it should.
+
+Known limits: only LEGO straights, R40 and R56 curves and switches; no crossings or
+flexible track (they show as a loop that does not close). Switches must not be
+closer together than about a track width apart unless points to points, as in the
+figure 8.
+
+Code: `lib/photo/` (pure C++, host-tested in `test/test_photo` with synthetic photos;
+not in the firmware), `lib/tracking/piece_fit` (pieces from a drawn loop) and
+`photo_layout` (the loops as a frozen layout); in the web UI `POST /api/photo/map`
+(photo never stored) and `esp_photo_map` in the C ABI.
+
 ## What is where
 
 - `lib/tracking/` pure C++17, no Arduino: `yaw_filter` (bias calibration while
@@ -309,7 +354,8 @@ Recordings get `#drvb` (B's speed setting) and `#x,<t>,<state>,<holder>,<A>,<B>`
   below), `track_map` (that lap as track pieces for MAP), `track_layout` (every lap
   found, combined into one layout where they share curves), `track_graph` (that
   layout as switches and the runs of track between them), `pipeline` (the chain of them, used for live **and** replay),
-  `fleet` (two trains on one layout), `spsc_ring`. Unit-tested on the host with simulated ovals, the recorded
+  `fleet` (two trains on one layout), `piece_fit` + `photo_layout` (the map from a
+  photo, see above), `spsc_ring`. Unit-tested on the host with simulated ovals, the recorded
   runs, and a geometric car simulation (`test/test_tracking/car_sim.h`: track
   pieces, a car with two bogies 12 cm apart, the gyro reading the body's
   heading; it reproduces runs 18/19 through the switch to ~1 deg and covers

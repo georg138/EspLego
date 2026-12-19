@@ -369,6 +369,23 @@ To do on hardware, in this order:
 For a third train: `Fleet::kTrains` and its named pipelines, the single node in `src/nodes`, the
 `gyro2` / `#b` / `#drvb` formats, the A/B selector. Several trains on one loop need blocks (phase 5).
 
+## Status 2026-12-19: the map from a photo
+
+Written and host-tested (synthetic photos: from above, tilted 15 deg, dim and noisy at 10 deg);
+**not yet tried on a real photo of the layout**. How to use it: README, "A map from a photo".
+- `lib/tracking/piece_fit`: LEGO pieces fitted to a drawn closed loop (dynamic programming over
+  the heading, then small swaps checked in position; scale searched), switch S-bends only at
+  marked points. `photo_layout`: the loops as a frozen layout, marked `photo 1`, no gyro line.
+- `lib/photo`: track mask (colour groups after evening out the light, or the user's samples and
+  brush), centre line, camera tilt and scale from the track's width, switches, drivable loops;
+  beside forks the centre line is bridged and does not count in the fit.
+- Web UI: Map tab "From a photo" with corrections, `POST /api/photo/map`, Save as layout, then
+  the existing Push to device. The device shows "from photo" until a train has driven on it.
+
+To do: one real photo of the figure 8 (whole layout, from high up) as `test/data/photo_fig8.jpg`
+with a host test against the learned map; tune the colour step and the width scale on it.
+Then push it, drive one lap, and compare the stops before the switches with the learned map.
+
 ## Later phases (after milestone 1; commit after each; order 0 → 1 → 3 → 3b → 4 → 2/2a → 5 → 6 → 7, see phase 3 test modes)
 
 ### 0. Measure: can one CoreS3 run 4 pipelines at 200 Hz?
