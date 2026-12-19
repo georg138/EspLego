@@ -495,7 +495,9 @@ void draw_map() {
   const int loc = g_pipe.located_route();
   const bool on_graph = g_pipe.gloc.sure();
   const NewTrack& N = g_pipe.fresh;
-  if (g_pipe.frozen())
+  if (g_pipe.frozen() && g_pipe.from_photo())  // not driven on yet
+    snprintf(b, sizeof b, on_graph ? "MAP  from photo, on track" : "MAP  from photo, finding...");
+  else if (g_pipe.frozen())
     snprintf(b, sizeof b, on_graph ? "MAP  frozen, on track" : "MAP  frozen, finding...");
   else if (g_pipe.layout_mismatch()) snprintf(b, sizeof b, "MAP  layout changed? RESET");
   else if (g_pipe.layout_full()) snprintf(b, sizeof b, "MAP  layout full");

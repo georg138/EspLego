@@ -2395,6 +2395,15 @@ void test_photo_layout_figure8() {
   TEST_ASSERT_TRUE(p.load_layout(pl.text));
   TEST_ASSERT_TRUE(p.frozen());
   TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.985f, p.yaw.scale());
+  // marked as from a photo (MAP says so), also once saved and loaded again
+  TEST_ASSERT_TRUE(p.from_photo());
+  {
+    Pipeline q;
+    TEST_ASSERT_TRUE(q.load_layout(p.save_layout()));
+    TEST_ASSERT_TRUE(q.from_photo());
+    q.set_frozen(false);
+    TEST_ASSERT_FALSE(q.from_photo());
+  }
   const auto ls = p.gloc.loops();
   TEST_ASSERT_EQUAL_INT(4, int(ls.size()));
   const LoopPath *a = loop_by_exit(ls, 2, 0), *b = loop_by_exit(ls, 1, 1);
@@ -2531,6 +2540,7 @@ void test_recorded_runs_on_loop() {
     });
     printf("%s on the %s map: kept to its loop from %.1f s: sure %.1f %%, off the loop at %.1f s\n",
            run, from, set_s, n ? 100.0 * ok / n : 0.0, off_s);
+    if (which) TEST_ASSERT_FALSE(p.from_photo());  // driven on: no longer "from photo"
     TEST_ASSERT_TRUE(n > 0);
     TEST_ASSERT_TRUE(ok > n * 9 / 10);
     if (run[5] == '3') TEST_ASSERT_TRUE(off_s < 0);

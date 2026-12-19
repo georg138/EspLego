@@ -11,7 +11,8 @@ namespace tracking {
 // loads (Pipeline::load_layout), frozen. The first loop's frame is the
 // layout's; the others are placed onto it by the curves they share or, where
 // they share none, by where they lie in the photo (their guide points). No
-// gyro line: the device keeps the gyro scale it learned.
+// gyro line: the device keeps the gyro scale it learned. "photo 1" marks where it came
+// from (Pipeline::from_photo) until a train has driven on it.
 struct PhotoLayout {
   bool ok = false;
   std::string text;

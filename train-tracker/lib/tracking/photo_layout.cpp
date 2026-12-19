@@ -53,7 +53,7 @@ PhotoLayout photo_layout(const std::vector<FitResult>& loops, const TrackLayout:
     }
   out.routes = int(L.routes().size());
   out.switches = int(L.graph().switches().size());
-  out.text = "frozen 1\n" + L.save();
+  out.text = "frozen 1\nphoto 1\n" + L.save();
   out.ok = true;
   return out;
 }

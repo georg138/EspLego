@@ -89,6 +89,11 @@ class Pipeline : public StopSource {
   // place is where it is. Saved with the layout; only with a placed one.
   void set_frozen(bool f);
   bool frozen() const { return frozen_; }
+  // The layout came from a photo ("photo 1" in its text) and no train has been driven
+  // on it yet (located on it for kPhotoProvenCm): saved with it; unfreezing, clearing or
+  // a new layout ends it.
+  bool from_photo() const { return from_photo_; }
+  static constexpr float kPhotoProvenCm = 300.0f;
   // Laps used so far to learn yaw.scale() (gyro scale correction).
   int scale_laps() const { return scale_laps_; }
   // A station (layout frame) the train stops at in AUTO (saved with the
@@ -152,6 +157,8 @@ class Pipeline : public StopSource {
   float st_x_ = 0, st_y_ = 0;
   bool layout_loaded_ = false;
   bool frozen_ = false;
+  bool from_photo_ = false;
+  float photo_sure_cm_ = 0;  // driven while located on the photo's map
   int unplaced_laps_ = 0;  // laps found in a row that did not place onto the layout
   TrackLayout::AddResult last_add_ = TrackLayout::REFRESHED;
   void pool_radius(Segment& s);

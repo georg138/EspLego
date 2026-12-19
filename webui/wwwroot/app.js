@@ -183,7 +183,8 @@ function onState(s) {
   $('#v-ws').textContent = s.rules.waitStation; $('#v-wsw').textContent = s.rules.waitSwitch; $('#v-gap').textContent = s.rules.gap;
   $('#m-freeze').textContent = s.map.frozen ? 'Unfreeze' : 'Freeze';
   $('#m-freeze').classList.toggle('on', s.map.frozen);
-  $('#mapnote').textContent = geo && geo.lines.length ? '' : 'no map yet: drive the same lap twice';
+  $('#mapnote').textContent = !geo || !geo.lines.length ? 'no map yet: drive the same lap twice'
+    : geo.photo ? 'map from a photo: drive one lap and check that the train is found on it' : '';
 }
 
 // the train the drive controls are for
@@ -272,7 +273,7 @@ async function loadSnaps() {
     view.onclick = async () => {
       const g = await (await fetch(`/api/layouts/${s.name}/geometry`)).json();
       drawMapInto('#editmap', g);
-      $('#editnote').textContent = 'showing the saved layout ' + s.name;
+      $('#editnote').textContent = 'showing the saved layout ' + s.name + (g.photo ? ' (from a photo)' : '');
     };
     const push = el('button', {}, 'Push to device');
     push.onclick = () => confirmThen(push, async () => {

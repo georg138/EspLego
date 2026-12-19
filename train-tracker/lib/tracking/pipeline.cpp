@@ -200,6 +200,7 @@ std::string Pipeline::save_layout(const std::string& extra) const {
   char b[64];
   snprintf(b, sizeof b, "gyro %.5f %d\nfrozen %d\n", yaw.scale(), scale_laps_, frozen_ ? 1 : 0);
   std::string out = b;
+  if (from_photo_) out += "photo 1\n";
   if (station_) {
     snprintf(b, sizeof b, "station %.1f %.1f\n", st_x_, st_y_);
     out += b;
@@ -270,6 +271,7 @@ void Pipeline::set_frozen(bool f) {
   f = f && layout.placed_count() > 0;
   if (f == frozen_) return;
   frozen_ = f;
+  if (!f) from_photo_ = false;
   if (f) fresh.reset();  // nothing new to draw on a fixed layout
   ++layout_version_;     // saved with it
 }
@@ -289,6 +291,10 @@ bool Pipeline::load_layout(const std::string& text, float* k2, int* laps2) {
   used = 0;
   const bool have_fz = sscanf(p, "frozen %d\n%n", &fz, &used) == 1 && used > 0;
   if (have_fz) p += used;
+  int ph = 0;
+  used = 0;
+  const bool have_ph = sscanf(p, "photo %d\n%n", &ph, &used) == 1 && used > 0;
+  if (have_ph) p += used;
   float sx = 0, sy = 0;
   used = 0;
   const bool have_st = sscanf(p, "station %f %f\n%n", &sx, &sy, &used) == 2 && used > 0;
@@ -309,6 +315,8 @@ bool Pipeline::load_layout(const std::string& text, float* k2, int* laps2) {
   st_y_ = sy;
   frozen_ = have_fz && fz && layout.placed_count() > 0;
   adopt_layout(layout.placed_count() > 0, frozen_);
+  from_photo_ = have_ph && ph && frozen_;
+  photo_sure_cm_ = 0;
   return true;
 }
 
@@ -407,6 +415,7 @@ void Pipeline::clear_map() {
   ++layout_version_;
   layout_loaded_ = false;
   frozen_ = false;
+  from_photo_ = false;
   station_ = false;
   unplaced_laps_ = 0;
   last_add_ = TrackLayout::REFRESHED;
@@ -430,6 +439,7 @@ void Pipeline::reset(bool keep_layout) {
   ++layout_version_;
   layout_loaded_ = false;
   frozen_ = false;
+  from_photo_ = false;
   station_ = false;
   unplaced_laps_ = 0;
   last_add_ = TrackLayout::REFRESHED;
@@ -504,6 +514,13 @@ void Pipeline::feed(const Sample& s) {
   check_hand(dt);
   const bool moving = !yaw.stationary() && !hand_moved_;  // by hand: how far is not known
   gloc.update(dt, yaw.heading_deg(), v_now, moving);
+  if (from_photo_ && moving && gloc.sure()) {  // driven on the photo's map: proven
+    photo_sure_cm_ += v_now * dt;
+    if (photo_sure_cm_ >= kPhotoProvenCm) {
+      from_photo_ = false;
+      ++layout_version_;  // saved without the mark
+    }
+  }
   if (st != SegType::STRAIGHT && !fresh.off() && gloc.sure() && gloc.best_curvature() > 0.8f) {
     map_curv_ += gloc.best_curvature();
     ++map_curv_n_;

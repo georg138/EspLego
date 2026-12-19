@@ -294,6 +294,7 @@ std::string geometry_json(const Pipeline& p) {
   j.key("version"); j.integer(long(p.layout_version())); j.raw(",");
   j.key("rot"); j.num(rot, 5); j.raw(",");
   j.key("frozen"); j.boolean(p.frozen()); j.raw(",");
+  j.key("photo"); j.boolean(p.from_photo()); j.raw(",");
   j.key("bounds"); j.raw("[");
   j.num(bx0); j.raw(","); j.num(by0); j.raw(","); j.num(bx1); j.raw(","); j.num(by1); j.raw("],");
   j.key("lines"); j.raw("[");
