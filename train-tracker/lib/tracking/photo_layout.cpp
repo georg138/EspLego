@@ -10,10 +10,20 @@ PhotoLayout photo_layout(const std::vector<FitResult>& loops, const TrackLayout:
     out.why = "no loops";
     return out;
   }
+  // the loops with the most switches first: the others are placed onto their switches
+  std::vector<size_t> order(loops.size());
+  for (size_t i = 0; i < order.size(); i++) order[i] = i;
+  auto switches = [](const FitResult& f) {
+    int n = 0;
+    for (const auto& e : f.map.elems()) n += e.sw ? 1 : e.pair ? 2 : 0;
+    return n;
+  };
+  std::stable_sort(order.begin(), order.end(),
+                   [&](size_t a, size_t b) { return switches(loops[a]) > switches(loops[b]); });
   TrackLayout L;
   L.set_params(lp);
-  const float ox = loops[0].start_x, oy = loops[0].start_y;  // the layout frame's origin
-  for (size_t i = 0; i < loops.size(); i++) {
+  const float ox = loops[order[0]].start_x, oy = loops[order[0]].start_y;  // the layout's origin
+  for (size_t i : order) {
     const FitResult& f = loops[i];
     char b[96];
     if (!f.ok) {
@@ -37,7 +47,7 @@ PhotoLayout photo_layout(const std::vector<FitResult>& loops, const TrackLayout:
   for (size_t i = 0; i < L.routes().size(); i++)
     if (!L.routes()[i].placed) {
       char b[96];
-      snprintf(b, sizeof b, "loop %d could not be placed onto the others", int(i) + 1);
+      snprintf(b, sizeof b, "loop %d could not be placed onto the others", int(order[i]) + 1);
       out.why = b;
       return out;
     }

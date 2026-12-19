@@ -18,6 +18,7 @@ namespace tracking {
 // whole turns; fewer elements are preferred.
 struct FitPt {
   float x, y;
+  float w = 1;  // how much the point counts: 0 = only fills a gap (e.g. beside a switch)
 };
 
 struct FitParams {

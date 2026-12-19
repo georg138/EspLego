@@ -1,0 +1,206 @@
+// The track map from a photo: synthetic photos of the figure 8 (bands of track with
+// sleepers on a wooden floor, tilted, uneven light, noise) give the same pieces as the track.
+#include <unity.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+
+#include "../test_tracking/car_sim.h"
+#include "photo.h"
+
+using tracking::FitPt;
+
+void setUp() {}
+void tearDown() {}
+
+static TrackPath fig8_upper() {
+  TrackPath t;
+  return t.switch_facing(1).r40(-1).straight(1).r40(4).straight(2).r40(4).straight(7).r56(8).r40(-1)
+      .switch_trailing(1);
+}
+static TrackPath fig8_lower() {
+  TrackPath t;
+  return t.switch_straight().r40(-8).straight(4).r40(-8).switch_straight();
+}
+
+struct Shot {
+  float tilt_deg = 0, tilt_dir = 0;  // the camera tilted (deg) about an axis at tilt_dir (rad)
+  float rot = 0;                 // the photo turned (rad)
+  float zoom = 1.0f;             // 1: the layout fills ~85 % of the photo
+  float noise = 8;               // per pixel, in 0..255
+  float light = 0.3f;            // brighter towards one corner
+  unsigned seed = 1;
+};
+
+// The figure 8 photographed. Both loops start at the junction (the switches' common points).
+static float g_ppc = 0;
+static photo::Image take(const Shot& s, int W = 1200, int H = 1000) {
+  std::vector<FitPt> c = drawing(fig8_upper(), 1, 0, 0, 1);
+  const auto lo = drawing(fig8_lower(), 1, 0, 0, 1);
+  c.insert(c.end(), lo.begin(), lo.end());
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+  for (const FitPt& p : c) x0 = std::min(x0, p.x), y0 = std::min(y0, p.y), x1 = std::max(x1, p.x), y1 = std::max(y1, p.y);
+  // track on a 0.25 cm grid: within 3.2 cm of the centre line; sleepers across it every 1.6 cm
+  const float res = 0.25f, m = 10;
+  const int gw = int((x1 - x0 + 2 * m) / res), gh = int((y1 - y0 + 2 * m) / res);
+  std::vector<float> along(size_t(gw) * gh, -1);  // arc length of the nearest centre point
+  std::vector<float> d2(size_t(gw) * gh, 1e9f);
+  float sacc = 0;
+  for (size_t i = 0; i < c.size(); i++) {
+    const float sx = (c[i].x - x0 + m) / res, sy = (c[i].y - y0 + m) / res;
+    const int r = int(3.2f / res) + 1;
+    for (int yy = int(sy) - r; yy <= int(sy) + r; yy++)
+      for (int xx = int(sx) - r; xx <= int(sx) + r; xx++) {
+        if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
+        const float d = ((xx - sx) * (xx - sx) + (yy - sy) * (yy - sy)) * res * res;
+        if (d < 3.2f * 3.2f && d < d2[size_t(yy) * gw + xx]) {
+          d2[size_t(yy) * gw + xx] = d;
+          along[size_t(yy) * gw + xx] = sacc;
+        }
+      }
+    sacc += 1;
+  }
+  std::mt19937 rng(s.seed);
+  std::normal_distribution<float> nd(0, s.noise);
+  photo::Image img;
+  img.w = W;
+  img.h = H;
+  img.rgba.resize(size_t(W) * H * 4);
+  const float cx = W / 2.0f, cy = H / 2.0f, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  const float cr = std::cos(s.rot), sr = std::sin(s.rot);
+  const float ppc = s.zoom * 0.85f * std::min(W, H) / std::max(x1 - x0, y1 - y0);
+  g_ppc = ppc;
+  // the camera aimed at the layout: the photo's centre shows the layout's centre
+  float a0 = 0, b0 = 0;
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      if (y == 0 && x == 0) {  // (the floor point at the centre, once)
+        const float f = 0.8f * std::max(W, H);
+        const float th = s.tilt_deg * 3.14159265f / 180, ax = std::cos(s.tilt_dir), ay = std::sin(s.tilt_dir);
+        const float rx = ay * f * std::sin(th), ry = -ax * f * std::sin(th), rz = f * std::cos(th);
+        a0 = rx / rz * f / ppc;
+        b0 = ry / rz * f / ppc;
+      }
+      // a pinhole camera (focal 0.8 x the longer side) tilted against the floor below it
+      const float u = x - cx, v = y - cy, f = 0.8f * std::max(W, H);
+      const float th = s.tilt_deg * 3.14159265f / 180, ax = std::cos(s.tilt_dir), ay = std::sin(s.tilt_dir);
+      const float ct = std::cos(th), st = std::sin(th);
+      // Rodrigues: the ray (u, v, f) turned about (ax, ay, 0)
+      const float dot = u * ax + v * ay;
+      const float rx = u * ct + (ay * f) * st + ax * dot * (1 - ct);
+      const float ry = v * ct + (-ax * f) * st + ay * dot * (1 - ct);
+      const float rz = f * ct + (ax * v - ay * u) * st;
+      const float a = rx / rz * f / ppc - a0, b = ry / rz * f / ppc - b0;
+      const float X = cr * a - sr * b + mx, Y = -(sr * a + cr * b) + my;  // photo y runs down
+      const int gx = int((X - x0 + m) / res), gy = int((Y - y0 + m) / res);
+      float r, g, bl;
+      const bool track = gx >= 0 && gy >= 0 && gx < gw && gy < gh && along[size_t(gy) * gw + gx] >= 0;
+      if (track) {
+        const bool sleeper = std::fmod(along[size_t(gy) * gw + gx], 1.6f) < 0.8f;
+        const bool rail = std::fabs(std::sqrt(d2[size_t(gy) * gw + gx]) - 1.9f) < 0.25f;
+        r = g = bl = rail ? 150 : sleeper ? 70 : 95;
+      } else {  // wood: grain along x
+        const float grain = 12 * std::sin(Y * 0.9f + 3 * std::sin(X * 0.05f));
+        r = 175 + grain, g = 135 + grain * 0.8f, bl = 95 + grain * 0.5f;
+      }
+      const float lit = 1 - s.light * (float(x) / W + float(y) / H) / 2;
+      const float px[3] = {r * lit + nd(rng), g * lit + nd(rng), bl * lit + nd(rng)};
+      for (int k = 0; k < 3; k++)
+        img.rgba[(size_t(y) * W + x) * 4 + k] = uint8_t(std::max(0.0f, std::min(255.0f, px[k])));
+      img.rgba[(size_t(y) * W + x) * 4 + 3] = 255;
+    }
+  return img;
+}
+
+static bool same_lap(const std::string& a, const std::string& b) {
+  if (a.size() != b.size()) return false;
+  const std::string bb = b + " " + b;
+  return (bb + " ").find(a + " ") != std::string::npos;
+}
+
+// The figure 8's laps in either direction, as the fitter writes them.
+static void expected(std::string* up_f, std::string* up_r, std::string* lo_f, std::string* lo_r) {
+  auto rev = [](const std::vector<FitPt>& v) { return std::vector<FitPt>(v.rbegin(), v.rend()); };
+  std::vector<FitPt> marks;
+  const auto up = drawing(fig8_upper(), 1, 0, 0, 1, {0.5f}, &marks);
+  const auto lo = drawing(fig8_lower(), 1, 0, 0, 1);
+  const auto f = tracking::fit_loops({up, lo}, marks);
+  const auto r = tracking::fit_loops({rev(up), rev(lo)}, marks);
+  *up_f = tracking::describe(f[0].map);
+  *lo_f = tracking::describe(f[1].map);
+  *up_r = tracking::describe(r[0].map);
+  *lo_r = tracking::describe(r[1].map);
+}
+
+static void check(const char* name, const Shot& s) {
+  std::string uf, ur, lf, lr;
+  expected(&uf, &ur, &lf, &lr);
+  const photo::Image img = take(s);
+  const photo::Result r = photo::read_track(img);
+  if (const char* dir = getenv("PHOTO_DUMP")) {  // the photo and its mask, to look at
+    char fn[256];
+    snprintf(fn, sizeof fn, "%s/%s.ppm", dir, name);
+    if (FILE* f = fopen(fn, "wb")) {
+      fprintf(f, "P6 %d %d 255\n", img.w, img.h);
+      for (int i = 0; i < img.w * img.h; i++) {
+        uint8_t px[3] = {img.rgba[i * 4], img.rgba[i * 4 + 1], img.rgba[i * 4 + 2]};
+        if (!r.mask.empty() && r.mask[i]) px[2] = 255;
+        fwrite(px, 1, 3, f);
+      }
+      fclose(f);
+    }
+  }
+  printf("%s: ok %d (%s), width %.1f px, k %.4f cm/px, tilt %.2e %.2e, %d edges, %d switches, %d loops\n",
+         name, r.ok, r.why.c_str(), r.width_px, r.k, r.g, r.hh, int(r.edges.size()),
+         int(r.switches.size()), int(r.loops.size()));
+  printf("  cm/px %.4f (true %.4f)\n", r.k, 1 / g_ppc);
+  for (const auto& f : r.fits)
+    printf("  %s (scale %.3f, rms %.2f, closure %.2f)\n", tracking::describe(f.map).c_str(), f.scale,
+           f.rms_cm, f.closure_cm);
+  TEST_ASSERT_TRUE_MESSAGE(r.ok, name);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(2, int(r.switches.size()), name);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(2, int(r.fits.size()), name);
+  int up = 0, low = 0;
+  for (const auto& f : r.fits) {
+    const std::string d = tracking::describe(f.map);
+    up += same_lap(uf, d) || same_lap(ur, d);
+    low += same_lap(lf, d) || same_lap(lr, d);
+  }
+  TEST_ASSERT_EQUAL_INT_MESSAGE(1, up, name);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(1, low, name);
+  TEST_ASSERT_EQUAL_INT_MESSAGE(2, r.layout.switches, name);
+}
+
+void test_photo_from_above() { check("from above", Shot{}); }
+
+void test_photo_tilted() {
+  Shot s;
+  s.tilt_deg = 15;
+  s.tilt_dir = 0.7f;
+  s.rot = 0.4f;
+  s.zoom = 0.7f;
+  s.seed = 2;
+  check("tilted", s);
+}
+
+void test_photo_dim_and_noisy() {
+  Shot s;
+  s.tilt_deg = 10;
+  s.tilt_dir = 2.0f;
+  s.rot = -1.2f;
+  s.noise = 18;
+  s.light = 0.5f;
+  s.zoom = 0.8f;
+  s.seed = 3;
+  check("dim and noisy", s);
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_photo_from_above);
+  RUN_TEST(test_photo_tilted);
+  RUN_TEST(test_photo_dim_and_noisy);
+  return UNITY_END();
+}

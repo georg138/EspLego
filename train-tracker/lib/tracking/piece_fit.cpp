@@ -85,6 +85,7 @@ struct Grid {
   int w = 0, h = 0;
   std::vector<std::vector<int>> cell;
   const std::vector<FitPt>* q = nullptr;
+  Grid(const Grid&) = delete;
   explicit Grid(const std::vector<FitPt>& pts) : q(&pts) {
     float x1 = -1e9f, y1 = -1e9f;
     x0 = y0 = 1e9f;
@@ -220,17 +221,22 @@ float pos_cost(const std::vector<Unit>& units, Pose* origin, const Grid& g,
     // nearest drawing points
     std::vector<FitPt> nn(pts.size());
     total = 0;
-    for (size_t i = 0; i < pts.size(); i++) total += g.d2(pts[i].x, pts[i].y, &nn[i]) * 2.0f;
+    // (track beside a gap filler of the drawing does not count: it is not known there)
+    for (size_t i = 0; i < pts.size(); i++) total += g.d2(pts[i].x, pts[i].y, &nn[i]) * 2.0f * nn[i].w;
     if (round == 2) break;
     // the best rotation + translation of pts onto nn (2D Procrustes), applied to origin
-    double cx = 0, cy = 0, dx = 0, dy = 0;
-    for (size_t i = 0; i < pts.size(); i++) cx += pts[i].x, cy += pts[i].y, dx += nn[i].x, dy += nn[i].y;
-    cx /= pts.size(), cy /= pts.size(), dx /= pts.size(), dy /= pts.size();
+    double cx = 0, cy = 0, dx = 0, dy = 0, sw = 0;
+    for (size_t i = 0; i < pts.size(); i++) {
+      const double w = nn[i].w;
+      cx += w * pts[i].x, cy += w * pts[i].y, dx += w * nn[i].x, dy += w * nn[i].y, sw += w;
+    }
+    if (sw <= 0) break;
+    cx /= sw, cy /= sw, dx /= sw, dy /= sw;
     double sxy = 0, sxx = 0;
     for (size_t i = 0; i < pts.size(); i++) {
       const double ax = pts[i].x - cx, ay = pts[i].y - cy, bx = nn[i].x - dx, by = nn[i].y - dy;
-      sxx += ax * bx + ay * by;
-      sxy += ax * by - ay * bx;
+      sxx += nn[i].w * (ax * bx + ay * by);
+      sxy += nn[i].w * (ax * by - ay * bx);
     }
     const double a = std::atan2(sxy, sxx);
     const double ox = origin->x - cx, oy = origin->y - cy;
@@ -372,7 +378,8 @@ Draft fit_at(const std::vector<FitPt>& loop_in, const std::vector<FitPt>& switch
       const FitPt a = in[i], b = in[(i + 1) % in.size()];
       const float d = std::hypot(b.x - a.x, b.y - a.y);
       float t = carry;
-      for (; t < d; t += 1.0f) out.push_back({a.x + (b.x - a.x) * t / d, a.y + (b.y - a.y) * t / d});
+      for (; t < d; t += 1.0f)
+        out.push_back({a.x + (b.x - a.x) * t / d, a.y + (b.y - a.y) * t / d, std::min(a.w, b.w)});
       carry = t - d;
     }
     return out;
@@ -388,7 +395,7 @@ Draft fit_at(const std::vector<FitPt>& loop_in, const std::vector<FitPt>& switch
         x += in[((i + j) % m + m) % m].x;
         y += in[((i + j) % m + m) % m].y;
       }
-      out[i] = {x / (2 * k + 1), y / (2 * k + 1)};
+      out[i] = {x / (2 * k + 1), y / (2 * k + 1), in[i].w};
     }
     return out;
   };
@@ -416,7 +423,8 @@ Draft fit_at(const std::vector<FitPt>& loop_in, const std::vector<FitPt>& switch
   // start in the middle of a long straight stretch (turning < 6 deg over 16 cm): the
   // rank-th longest
   std::vector<bool> flat(n);
-  for (int i = 0; i < n; i++) flat[i] = std::fabs(wrap180(hdg(i + 9, 8) - hdg(i - 9, 8))) < 6.0f;
+  for (int i = 0; i < n; i++)
+    flat[i] = q[i].w > 0.5f && std::fabs(wrap180(hdg(i + 9, 8) - hdg(i - 9, 8))) < 6.0f;
   std::vector<std::pair<int, int>> runs;  // length, middle
   for (int i = 0; i < n; i++) {
     if (!flat[i] || flat[(i + n - 1) % n]) continue;  // a run begins at i
@@ -455,7 +463,7 @@ Draft fit_at(const std::vector<FitPt>& loop_in, const std::vector<FitPt>& switch
   std::vector<FitPt> d(M);
   for (int i = 0; i < M; i++) {
     const FitPt a = at(i / 2), b = at(i / 2 + 1);
-    d[i] = (i & 1) ? FitPt{(a.x + b.x) / 2, (a.y + b.y) / 2} : a;
+    d[i] = (i & 1) ? FitPt{(a.x + b.x) / 2, (a.y + b.y) / 2, std::min(a.w, b.w)} : a;
   }
   // heading per step, unwrapped: from the mean of the points 1-3 cm behind to the mean of
   // those 1-3 cm ahead (little smoothing: an S-bend keeps its shape)
@@ -478,19 +486,24 @@ Draft fit_at(const std::vector<FitPt>& loop_in, const std::vector<FitPt>& switch
     return res;
   }
   // prefix sums: the cost of a linear heading profile over a range of steps in O(1)
-  std::vector<double> S0(M + 1, 0), S1(M + 1, 0), S2(M + 1, 0);
+  // (weighted by the points' w: gap fillers do not count)
+  std::vector<double> S0(M + 1, 0), S1(M + 1, 0), S2(M + 1, 0), W0(M + 1, 0), W1(M + 1, 0),
+      W2(M + 1, 0);
   for (int i = 0; i < M; i++) {
-    S0[i + 1] = S0[i] + th[i];
-    S1[i + 1] = S1[i] + th[i] * th[i];
-    S2[i + 1] = S2[i] + double(i) * th[i];
+    const double w = d[i].w;
+    S0[i + 1] = S0[i] + w * th[i];
+    S1[i + 1] = S1[i] + w * th[i] * th[i];
+    S2[i + 1] = S2[i] + w * double(i) * th[i];
+    W0[i + 1] = W0[i] + w;
+    W1[i + 1] = W1[i] + w * i;
+    W2[i + 1] = W2[i] + w * double(i) * i;
   }
-  // sum over idx in [lo, hi] of (th[idx] - alpha - b * idx)^2
+  // sum over idx in [lo, hi] of w (th[idx] - alpha - b * idx)^2
   auto range_cost = [&](int lo, int hi, double alpha, double b) {
     if (hi < lo) return 0.0;
-    const double cnt = hi - lo + 1;
-    const double si = (double(hi) * (hi + 1) - double(lo - 1) * lo) / 2;
-    const double si2 =
-        (double(hi) * (hi + 1) * (2 * hi + 1) - double(lo - 1) * lo * (2 * lo - 1)) / 6;
+    const double cnt = W0[hi + 1] - W0[lo];
+    const double si = W1[hi + 1] - W1[lo];
+    const double si2 = W2[hi + 1] - W2[lo];
     const double t0 = S0[hi + 1] - S0[lo], t1 = S1[hi + 1] - S1[lo], t2 = S2[hi + 1] - S2[lo];
     return t1 - 2 * alpha * t0 - 2 * b * t2 + cnt * alpha * alpha + 2 * alpha * b * si +
            b * b * si2;
@@ -659,6 +672,7 @@ FitResult finish(const Draft& d, const FitParams& fp, const TrackMap::Params& mp
   for (const FitPt& p : lay(units, org, mp, nullptr)) {
     FitPt at;
     const float d2 = g.d2(p.x, p.y, &at);
+    if (at.w < 0.5f) continue;  // beside a gap filler
     s2 += d2;
     ++ns;
     res.max_cm = std::max(res.max_cm, std::sqrt(d2));
@@ -671,9 +685,9 @@ FitResult finish(const Draft& d, const FitParams& fp, const TrackMap::Params& mp
 
 // From the three longest straights (one may be mis-found in a noisy drawing): the best.
 Draft fit_best(const std::vector<FitPt>& loop, const std::vector<FitPt>& switches,
-               const FitParams& fp, const TrackMap::Params& mp) {
+               const FitParams& fp, const TrackMap::Params& mp, int ranks = 3) {
   Draft best = fit_at(loop, switches, fp, mp, 0);
-  for (int rank = 1; rank < 3; rank++) {
+  for (int rank = 1; rank < ranks; rank++) {
     Draft r = fit_at(loop, switches, fp, mp, rank);
     if (r.ok && (!best.ok || r.score < best.score)) best = std::move(r);
   }
@@ -684,14 +698,14 @@ Draft fit_best(const std::vector<FitPt>& loop, const std::vector<FitPt>& switche
 std::vector<FitResult> fit_loops(const std::vector<std::vector<FitPt>>& loops,
                                  const std::vector<FitPt>& switches, const FitParams& fp,
                                  const TrackMap::Params& mp) {
-  auto at = [&](float k) {
+  auto at = [&](float k, int ranks) {
     std::vector<FitPt> sw(switches);
-    for (auto& p : sw) p = {p.x * k, p.y * k};
+    for (auto& p : sw) p.x *= k, p.y *= k;
     std::vector<Draft> rs;
     for (const auto& loop : loops) {
       std::vector<FitPt> l(loop);
-      for (auto& p : l) p = {p.x * k, p.y * k};
-      rs.push_back(fit_best(l, sw, fp, mp));
+      for (auto& p : l) p.x *= k, p.y *= k;
+      rs.push_back(fit_best(l, sw, fp, mp, ranks));
       rs.back().scale = k;
     }
     return rs;
@@ -706,11 +720,31 @@ std::vector<FitResult> fit_loops(const std::vector<std::vector<FitPt>>& loops,
     }
     return rs.empty() ? 1e30f : s / rs[0].scale;
   };
+  // coarse first (every 2 %, from the longest straight only), then finely around the best
+  // two (from each of the three longest straights)
   std::vector<std::pair<float, std::vector<Draft>>> cand;
-  for (float k = fp.scale_lo; k <= std::max(fp.scale_lo, fp.scale_hi) + 1e-4f; k += fp.scale_step) {
-    std::vector<Draft> r = at(k);
+  const float step = std::max(fp.scale_step, 1e-3f);
+  if (fp.scale_hi <= fp.scale_lo) {
+    std::vector<Draft> r = at(fp.scale_lo, 3);
     cand.push_back({score(r), std::move(r)});
-    if (fp.scale_hi <= fp.scale_lo) break;
+  } else {
+    const float coarse = std::max(step, std::min(0.02f, (fp.scale_hi - fp.scale_lo) / 4));
+    std::vector<std::pair<float, float>> rough;  // score, scale
+    for (float k = fp.scale_lo; k <= fp.scale_hi + 1e-4f; k += coarse)
+      rough.push_back({score(at(k, 1)), k});
+    std::sort(rough.begin(), rough.end());
+    std::vector<float> ks;
+    for (size_t c = 0; c < rough.size() && c < 2; c++)
+      for (float k = rough[c].second - coarse + step; k < rough[c].second + coarse - 1e-4f; k += step) {
+        if (k < fp.scale_lo - 1e-4f || k > fp.scale_hi + 1e-4f) continue;
+        bool have = false;
+        for (float o : ks) have = have || std::fabs(o - k) < step / 2;
+        if (!have) ks.push_back(k);
+      }
+    for (float k : ks) {
+      std::vector<Draft> r = at(k, 3);
+      cand.push_back({score(r), std::move(r)});
+    }
   }
   std::sort(cand.begin(), cand.end(),
             [](const auto& a, const auto& b) { return a.first < b.first; });

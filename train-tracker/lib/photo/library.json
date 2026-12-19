@@ -1,0 +1,7 @@
+{
+  "name": "photo",
+  "version": "0.1.0",
+  "description": "The track map from a photo of the layout (host / web UI only, not in the firmware)",
+  "build": { "flags": "-O2" },
+  "dependencies": { "tracking": "*" }
+}
