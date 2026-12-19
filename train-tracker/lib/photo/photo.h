@@ -42,7 +42,8 @@ struct Switch {
 };
 
 struct Edge {
-  int a = -1, b = -1;              // switches at its ends (-1: none, a closed loop or a dead end)
+  int a = -1, b = -1;              // switches at its ends (-1: none, a dead end or a closed loop)
+  bool closed = false;             // a loop with no switch on it
   std::vector<float> x, y;         // centre line (px), from a to b
 };
 

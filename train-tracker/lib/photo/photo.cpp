@@ -504,7 +504,7 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
     return res;
   }
   unstep(s, w, h);
-  prune(s, w, h, int(1.5f * res.width_px));
+  prune(s, w, h, int(0.6f * res.width_px));  // longer spurs: below, as edges
   unstep(s, w, h);
 
   // forks: skeleton pixels with 3+ branches, grouped
@@ -588,6 +588,7 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
   for (int i = 0; i < w * h; i++)
     if (s[i] && !seen[i] && node_of[i] < 0) {
       Edge e = trace(i, -1);
+      e.closed = e.x.size() > 20 && std::hypot(e.x.front() - e.x.back(), e.y.front() - e.y.back()) < 2;
       if (e.x.size() > 20) res.edges.push_back(std::move(e));
     }
   // spurs (short dead ends, from bumps of the band's edge) and tiny loops at a fork dropped;
@@ -602,7 +603,7 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
     changed = false;
     for (size_t e = 0; e < res.edges.size(); e++) {
       const Edge& E = res.edges[e];
-      const bool dead = (E.a < 0) != (E.b < 0);
+      const bool dead = !E.closed && ((E.a < 0) != (E.b < 0) || (E.a < 0 && E.b < 0));
       const bool tiny_loop = E.a >= 0 && E.a == E.b && E.x.size() < spur * 2;
       if ((dead && E.x.size() < spur) || tiny_loop) {
         res.edges.erase(res.edges.begin() + e);
@@ -618,6 +619,23 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
         if (res.edges[e].a == n || res.edges[e].b == n) (e1 < 0 ? e1 : e2) = e;
       if (e2 < 0) {  // one edge round from the fork back to it: a plain loop
         res.edges[e1].a = res.edges[e1].b = -1;
+        res.edges[e1].closed = true;
+        changed = true;
+        break;
+      }
+      // only a line through: two branches leaving the fork the same way (what is left of a
+      // switch) would make a hairpin no train drives; they end there instead
+      auto away = [&](const Edge& E, bool at_a) {
+        const int len = int(E.x.size()), j = std::min(len - 1, int(res.width_px));
+        const float x = at_a ? E.x[j] : E.x[len - 1 - j], y = at_a ? E.y[j] : E.y[len - 1 - j];
+        return std::make_pair(x - nodes[n].x, y - nodes[n].y);
+      };
+      const auto u1 = away(res.edges[e1], res.edges[e1].a == n), u2 = away(res.edges[e2], res.edges[e2].a == n);
+      if (u1.first * u2.first + u1.second * u2.second > 0) {
+        for (int e : {e1, e2}) {
+          if (res.edges[e].a == n) res.edges[e].a = -1;
+          if (res.edges[e].b == n) res.edges[e].b = -1;
+        }
         changed = true;
         break;
       }
@@ -740,7 +758,7 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
     const Edge& e = res.edges[d.e];
     const int n = d.dir > 0 ? e.b : e.a;
     if (n < 0) {
-      if (e.a < 0 && e.b < 0) out.push_back(d);  // a loop on its own
+      if (e.closed) out.push_back(d);  // a loop on its own
       return out;
     }
     const Node& nd = nodes[n];
@@ -901,7 +919,17 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
   res.fits = tracking::fit_loops(res.loops_cm, res.points_cm, fp);
   res.layout = tracking::photo_layout(res.fits);
   res.ok = res.layout.ok;
-  if (!res.ok) res.why = res.layout.why;
+  if (!res.ok) {
+    res.why = res.layout.why;
+  } else {  // ends of track no loop runs through: worth a look (a gap, or something on it?)
+    int ends = 0;
+    for (const Edge& e : res.edges) ends += e.closed ? 0 : (e.a < 0) + (e.b < 0);
+    if (ends) {
+      char b[96];
+      snprintf(b, sizeof b, "%d track end%s: a gap, or something on the track?", ends, ends > 1 ? "s" : "");
+      res.why = b;
+    }
+  }
   return res;
 }
 

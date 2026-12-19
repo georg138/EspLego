@@ -307,6 +307,175 @@ $('#snap-file').onchange = async e => {
   loadSnaps();
 };
 
+// ------------------------------------------------------------------ a map from a photo
+// The photo is shrunk here (at most 1600 px) and sent as raw pixels with the corrections;
+// the server finds the track and fits LEGO pieces to it (lib/photo). Nothing is stored.
+const ph = { w: 0, h: 0, rgba: null, bitmap: null, ops: [], res: null, tool: null, busy: false, again: false, stroke: null };
+const PH_MAX = 1600;
+$('#ph-file').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
+    const k = Math.min(1, PH_MAX / Math.max(bmp.width, bmp.height));
+    ph.w = Math.round(bmp.width * k); ph.h = Math.round(bmp.height * k);
+    const c = document.createElement('canvas');
+    c.width = ph.w; c.height = ph.h;
+    const g = c.getContext('2d');
+    g.drawImage(bmp, 0, 0, ph.w, ph.h);
+    ph.rgba = g.getImageData(0, 0, ph.w, ph.h).data;
+    ph.bitmap = await createImageBitmap(c);
+    ph.ops = []; ph.res = null;
+    const cv = $('#ph-canvas');
+    cv.width = ph.w; cv.height = ph.h;
+    phDraw();
+    phRun();
+  } catch (err) { $('#ph-msg').textContent = 'cannot read the photo: ' + err; }
+};
+function phHints() {
+  const h = { track: [], floor: [], flip: [], brush: [] };
+  for (const o of ph.ops) {
+    if (o.t === 'brush') h.brush.push(...o.c); else h[o.t].push([o.x, o.y]);
+  }
+  const wcm = parseFloat($('#ph-width').value);
+  if (wcm > 1 && wcm < 20) h.width_cm = wcm;
+  return h;
+}
+async function phRun() {
+  if (!ph.rgba) return;
+  if (ph.busy) { ph.again = true; return; }
+  ph.busy = true;
+  $('#ph-busy').textContent = 'finding the track ...';
+  try {
+    const fd = new FormData();
+    fd.append('w', ph.w); fd.append('h', ph.h);
+    fd.append('hints', JSON.stringify(phHints()));
+    fd.append('rgba', new Blob([ph.rgba]), 'rgba');
+    const r = await fetch('/api/photo/map', { method: 'POST', body: fd });
+    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    ph.res = await r.json();
+    phShow();
+  } catch (err) {
+    $('#ph-msg').textContent = 'photo: ' + err.message;
+  } finally {
+    ph.busy = false;
+    $('#ph-busy').textContent = '';
+    if (ph.again) { ph.again = false; phRun(); }
+  }
+}
+function phShow() {
+  const r = ph.res;
+  phDraw();
+  const rows = [];
+  if (r.cm_per_px) rows.push(['scale', `${(1 / r.cm_per_px).toFixed(1)} px per cm, tilt ${Math.round(r.tilt_deg)} deg`]);
+  (r.loops || []).forEach((l, i) => rows.push([`loop ${i + 1}`, l.ok ? `${l.pieces} (off by ${l.rms.toFixed(1)} cm)` : l.why]));
+  if (r.ok) rows.push(['layout', `${r.routes} loop${r.routes === 1 ? '' : 's'}, ${r.switch_count} switch${r.switch_count === 1 ? '' : 'es'}`]);
+  const kvb = $('#ph-result');
+  kvb.replaceChildren();
+  kv(kvb, rows);
+  $('#ph-msg').textContent = r.ok ? (r.why ? 'note: ' + r.why : 'found: check the pieces on the photo, then save')
+                                  : 'not yet: ' + r.why;
+  $('#ph-msg').classList.toggle('warn', !r.ok || !!r.why);
+  $('#ph-save').disabled = !r.ok;
+  drawMap($('#photomap'), r.ok ? r.geometry : null);
+}
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function phDraw() {
+  const cv = $('#ph-canvas'), g = cv.getContext('2d');
+  if (!ph.bitmap) return;
+  g.drawImage(ph.bitmap, 0, 0);
+  const r = ph.res;
+  const lw = Math.max(2, ph.w / 400);
+  if (r && r.mask && r.w === ph.w && $('#ph-mask').checked) {  // run lengths, floor first
+    const img = g.getImageData(0, 0, ph.w, ph.h), d = img.data;
+    let i = 0, on = false;
+    for (const n of r.mask) {
+      if (on) for (let k = i; k < i + n; k++) { d[k * 4] = d[k * 4] * 0.55; d[k * 4 + 1] = d[k * 4 + 1] * 0.55 + 40; d[k * 4 + 2] = d[k * 4 + 2] * 0.55 + 110; }
+      i += n; on = !on;
+    }
+    g.putImageData(img, 0, 0);
+  }
+  if (r && $('#ph-lines').checked) {
+    g.strokeStyle = '#fff'; g.lineWidth = lw / 2;
+    for (const l of r.lines) {
+      g.beginPath();
+      for (let k = 0; k < l.length; k += 2) k ? g.lineTo(l[k], l[k + 1]) : g.moveTo(l[k], l[k + 1]);
+      g.stroke();
+    }
+  }
+  if (r && $('#ph-pieces').checked) {
+    const col = [cssVar('--k0'), cssVar('--k1'), cssVar('--k2'), cssVar('--k3')];
+    g.lineWidth = lw * 1.5; g.lineCap = 'round';
+    for (const l of r.loops) {
+      const t = l.track;
+      for (let k = 1; k <= t.length; k++) {
+        const a = t[k - 1], b = t[k % t.length];
+        g.strokeStyle = col[a[2]] || col[0];
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      }
+    }
+  }
+  if (r) for (const s of r.switches) {  // fork and points end
+    g.fillStyle = cssVar('--k3'); g.strokeStyle = '#000'; g.lineWidth = lw / 2;
+    g.beginPath(); g.arc(s.px, s.py, lw * 3, 0, 7); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(s.px, s.py); g.lineTo(s.x, s.y); g.stroke();
+  }
+  for (const o of ph.ops) {  // the corrections
+    if (o.t === 'brush') {
+      g.fillStyle = o.c[0] && o.c[0][3] === 1 ? 'rgba(37,99,235,.35)' : 'rgba(192,57,43,.35)';
+      for (const [x, y, rr] of o.c) { g.beginPath(); g.arc(x, y, rr, 0, 7); g.fill(); }
+      continue;
+    }
+    g.fillStyle = o.t === 'track' ? cssVar('--ok') : o.t === 'floor' ? cssVar('--danger') : cssVar('--k3');
+    g.beginPath(); g.arc(o.x, o.y, lw * 2.5, 0, 7); g.fill();
+  }
+}
+for (const b of document.querySelectorAll('#ph-tools button[data-tool]')) {
+  b.onclick = () => {
+    ph.tool = ph.tool === b.dataset.tool ? null : b.dataset.tool;
+    for (const x of document.querySelectorAll('#ph-tools button[data-tool]')) x.classList.toggle('on', x.dataset.tool === ph.tool);
+  };
+}
+const phAt = ev => {
+  const cv = $('#ph-canvas'), rc = cv.getBoundingClientRect();
+  return [Math.round((ev.clientX - rc.left) / rc.width * ph.w), Math.round((ev.clientY - rc.top) / rc.height * ph.h)];
+};
+$('#ph-canvas').onpointerdown = ev => {
+  if (!ph.rgba || !ph.tool) return;
+  const [x, y] = phAt(ev);
+  if (ph.tool.startsWith('paint')) {
+    const r = parseInt($('#ph-size').value) * ph.w / 800;
+    ph.stroke = { t: 'brush', c: [[x, y, Math.round(r), ph.tool === 'paint1' ? 1 : 2]] };
+    ph.ops.push(ph.stroke);
+    $('#ph-canvas').setPointerCapture(ev.pointerId);
+    phDraw();
+    return;
+  }
+  ph.ops.push({ t: ph.tool, x, y });
+  phDraw();
+  phRun();
+};
+$('#ph-canvas').onpointermove = ev => {
+  const s = ph.stroke;
+  if (!s) return;
+  const [x, y] = phAt(ev), last = s.c[s.c.length - 1];
+  if (Math.hypot(x - last[0], y - last[1]) < last[2] / 2) return;
+  s.c.push([x, y, last[2], last[3]]);
+  phDraw();
+};
+$('#ph-canvas').onpointerup = () => { if (ph.stroke) { ph.stroke = null; phRun(); } };
+$('#ph-undo').onclick = () => { if (ph.ops.length) { ph.ops.pop(); phDraw(); phRun(); } };
+$('#ph-reset').onclick = () => { ph.ops = []; phDraw(); phRun(); };
+for (const id of ['#ph-mask', '#ph-lines', '#ph-pieces']) $(id).onchange = phDraw;
+$('#ph-width').onchange = phRun;
+$('#ph-save').onclick = async () => {
+  const name = $('#ph-name').value.trim().replace(/[^A-Za-z0-9_.-]/g, '_');
+  if (!name || !ph.res || !ph.res.ok) { $('#ph-msg').textContent = 'give it a name first'; return; }
+  const r = await fetch('/api/layouts/' + encodeURIComponent(name), { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: ph.res.layout });
+  $('#ph-msg').textContent = r.ok ? `saved as ${name}: push it to the device from Saved layouts` : `${r.status} ${await r.text()}`;
+  loadSnaps();
+};
+
 // ------------------------------------------------------------------ recordings + replay
 async function loadRuns() {
   const t = $('#runs');

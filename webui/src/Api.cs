@@ -107,6 +107,25 @@ public static class Api
                 : Results.Json(job, statusCode: job.Status == ReplayStatus.Failed ? 500 : 202);
         });
 
+        // ---- a map from a photo: the browser sends the photo shrunk to at most 1600 px as raw
+        // RGBA, with the user's corrections; nothing is stored ----
+        app.MapPost("/api/photo/map", async (HttpRequest req, CancellationToken ct) =>
+        {
+            if (!req.HasFormContentType) return Results.BadRequest("a multipart form expected");
+            var form = await req.ReadFormAsync(ct);
+            if (!int.TryParse(form["w"], out var w) || !int.TryParse(form["h"], out var h) ||
+                w < 64 || h < 64 || w > 1600 || h > 1600)
+                return Results.BadRequest("w and h: 64..1600");
+            var file = form.Files["rgba"];
+            if (file == null || file.Length != (long)w * h * 4) return Results.BadRequest("rgba: w x h x 4 bytes");
+            var hints = form["hints"].ToString();
+            if (hints.Length > MaxBody) return Results.BadRequest("hints too long");
+            var buf = new byte[file.Length];
+            await using (var s = file.OpenReadStream()) await s.ReadExactlyAsync(buf, ct);
+            var json = await Task.Run(() => EspLego.Native.PhotoReader.Map(buf, w, h, hints), ct);
+            return Results.Text(json, "application/json", Encoding.UTF8);
+        });
+
         // ---- layouts: the device's map and saved snapshots ----
         app.MapGet("/api/layouts", async (LayoutStore layouts, IDevice dev, CancellationToken ct) =>
             Results.Json(new { device = await dev.GetLayoutAsync(ct) != null, snapshots = layouts.List() }));

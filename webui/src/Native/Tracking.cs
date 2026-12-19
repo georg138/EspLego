@@ -169,3 +169,23 @@ public sealed unsafe class TrackingPipeline : IDisposable
         finally { EspTracking.esp_free(p); }
     }
 }
+
+/// <summary>The track map from a photo of the layout (lib/photo, esp_photo_map): the JSON
+/// lib/photo/photo_json.h describes (layout text, geometry, overlays in photo pixels).</summary>
+public static unsafe class PhotoReader
+{
+    public static string Map(ReadOnlySpan<byte> rgba, int w, int h, string? hintsJson)
+    {
+        if (w < 1 || h < 1 || rgba.Length != (long)w * h * 4)
+            throw new ArgumentException("rgba must be w x h x 4 bytes");
+        var hints = Encoding.UTF8.GetBytes((hintsJson ?? "") + "\0");
+        fixed (byte* p = rgba)
+        fixed (byte* hp = hints)
+        {
+            var r = EspTracking.esp_photo_map(p, w, h, (sbyte*)hp);
+            if (r == null) throw new ArgumentException("esp_photo_map refused the photo");
+            try { return Marshal.PtrToStringUTF8((IntPtr)r) ?? ""; }
+            finally { EspTracking.esp_free(r); }
+        }
+    }
+}

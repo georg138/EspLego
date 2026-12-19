@@ -218,6 +218,27 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     private static StringContent Plain(string t) => new(t, Encoding.UTF8, "text/plain");
 
     [Fact]
+    public async Task A_photo_is_read_into_a_layout_and_bad_ones_are_refused()
+    {
+        var c = _f.CreateClient();
+        MultipartFormDataContent Form(int w, int h, byte[] px)
+        {
+            var f = new MultipartFormDataContent
+            {
+                { new StringContent(w.ToString()), "w" }, { new StringContent(h.ToString()), "h" },
+                { new StringContent(""), "hints" }, { new ByteArrayContent(px), "rgba", "rgba" },
+            };
+            return f;
+        }
+        var r = await c.PostAsync("/api/photo/map", Form(900, 600, NativeTests.OvalPhoto(900, 600)));
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Contains("\"routes\":1", await r.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsync("/api/photo/map", Form(900, 600, new byte[100]))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsync("/api/photo/map", Form(2000, 600, new byte[2000 * 600 * 4]))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsync("/api/photo/map", Plain("x"))).StatusCode);
+    }
+
+    [Fact]
     public async Task Commands_are_passed_to_the_device_and_state_and_geometry_proxied()
     {
         var c = _f.CreateClient();

@@ -49,3 +49,6 @@ td.r, th.r { text-align: right; }
 .note { color: var(--muted); font-size: 13px; }
 .warn { color: var(--warn); }
 b { min-width: 2.2em; text-align: center; display: inline-block; font-variant-numeric: tabular-nums; }
+.mapbox.photo { margin-top: 16px; }
+canvas.photo { width: 100%; height: auto; display: block; touch-action: none; cursor: crosshair; background: var(--bg); }
+svg.map.small { height: 32vh; min-height: 200px; }

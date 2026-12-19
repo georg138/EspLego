@@ -1,6 +1,7 @@
 # the build context is the whole repo: send only what the image needs
 **
 !train-tracker/lib/tracking/**
+!train-tracker/lib/photo/**
 !webui/**
 webui/**/bin
 webui/**/obj

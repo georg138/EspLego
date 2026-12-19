@@ -85,6 +85,13 @@ ESP_API int32_t esp_segment(EspPipeline* h, int32_t i, EspSegment* out);
 ESP_API int32_t esp_replay_file(EspPipeline* h, const char* path_utf8, float every_s,
                                 EspReplayCallback cb, void* user);
 
+/* The track map from a photo of the layout (lib/photo): rgba is w * h * 4 bytes, rows
+ * top down, at most 4000 x 4000; hints_utf8 the user's corrections as JSON (see
+ * lib/photo/photo_json.h), NULL or "" for none. Returns the result as JSON
+ * (photo_json.h: the layout text, its geometry, overlays in photo pixels, or "why"
+ * not); free with esp_free(). NULL on bad arguments. */
+ESP_API char* esp_photo_map(const uint8_t* rgba, int32_t w, int32_t h, const char* hints_utf8);
+
 ESP_API void esp_free(void* p);
 
 #ifdef __cplusplus

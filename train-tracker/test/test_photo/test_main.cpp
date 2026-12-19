@@ -2,6 +2,7 @@
 // sleepers on a wooden floor, tilted, uneven light, noise) give the same pieces as the track.
 #include <unity.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 
 #include "../test_tracking/car_sim.h"
 #include "photo.h"
+#include "photo_json.h"
 
 using tracking::FitPt;
 
@@ -141,6 +143,12 @@ static void check(const char* name, const Shot& s) {
   const photo::Result r = photo::read_track(img);
   if (const char* dir = getenv("PHOTO_DUMP")) {  // the photo and its mask, to look at
     char fn[256];
+    snprintf(fn, sizeof fn, "%s/%s_raw.ppm", dir, name);  // as taken
+    if (FILE* f = fopen(fn, "wb")) {
+      fprintf(f, "P6 %d %d 255\n", img.w, img.h);
+      for (int i = 0; i < img.w * img.h; i++) fwrite(&img.rgba[size_t(i) * 4], 1, 3, f);
+      fclose(f);
+    }
     snprintf(fn, sizeof fn, "%s/%s.ppm", dir, name);
     if (FILE* f = fopen(fn, "wb")) {
       fprintf(f, "P6 %d %d 255\n", img.w, img.h);
@@ -197,10 +205,60 @@ void test_photo_dim_and_noisy() {
   check("dim and noisy", s);
 }
 
+// The web UI's corrections: clicked samples decide track and floor; the brush paints over
+// the mask (erasing a stretch of track leaves no closed loop); the JSON carries the layout.
+void test_photo_hints_and_json() {
+  const photo::Image img = take(Shot{});
+  const photo::Result first = photo::read_track(img);
+  TEST_ASSERT_TRUE(first.ok);
+  const photo::Edge& e = first.edges[0];
+  const int tx = int(e.x[e.x.size() / 2]), ty = int(e.y[e.y.size() / 2]);
+  char js[256];
+  snprintf(js, sizeof js, "{\"track\":[[%d,%d]],\"floor\":[[5,5],[1190,990]],\"width_cm\":6.4}", tx, ty);
+  photo::Hints hints;
+  std::string err;
+  TEST_ASSERT_TRUE_MESSAGE(photo::parse_hints(js, img.w, img.h, &hints, &err), err.c_str());
+  TEST_ASSERT_EQUAL_INT(1, int(hints.track.size()));
+  TEST_ASSERT_EQUAL_INT(2, int(hints.floor.size()));
+  const photo::Result r = photo::read_track(img, hints);
+  TEST_ASSERT_TRUE_MESSAGE(r.ok, r.why.c_str());
+  TEST_ASSERT_EQUAL_INT(2, r.layout.switches);
+  const std::string out = photo::result_json(r);
+  TEST_ASSERT_TRUE(out.rfind("{\"ok\":true,", 0) == 0);
+  TEST_ASSERT_TRUE(out.find("\"layout\":\"frozen 1\\u000a") != std::string::npos);
+  TEST_ASSERT_TRUE(out.find("\"geometry\":{") != std::string::npos);
+  TEST_ASSERT_TRUE(out.find("\"pieces\":\"s4 L8 s4 L8\"") != std::string::npos);
+  // a floor brush across the track: no loop any more
+  snprintf(js, sizeof js, "{\"brush\":[[%d,%d,%d,2]]}", tx, ty, int(first.width_px * 1.5f));
+  TEST_ASSERT_TRUE(photo::parse_hints(js, img.w, img.h, &hints, &err));
+  const photo::Result cut = photo::read_track(img, hints);
+  printf("cut: ok %d (%s), %d loops\n", cut.ok, cut.why.c_str(), int(cut.loops.size()));
+  TEST_ASSERT_TRUE(cut.ok);  // the other loop still closes
+  TEST_ASSERT_EQUAL_INT(1, int(cut.loops.size()));
+  TEST_ASSERT_TRUE(cut.why.find("track end") != std::string::npos);
+  // ... and with both loops cut, nothing to make a layout of
+  snprintf(js, sizeof js, "{\"brush\":[[%d,%d,%d,2]]}", int(first.switches[0].px),
+           int(first.switches[0].py), int(first.width_px * 1.5f));
+  TEST_ASSERT_TRUE(photo::parse_hints(js, img.w, img.h, &hints, &err));
+  const photo::Result none = photo::read_track(img, hints);
+  printf("none: ok %d (%s) at %.0f,%.0f r %.0f: %d edges %d switches %d loops, painted %d\n", none.ok,
+         none.why.c_str(), first.switches[0].px, first.switches[0].py, first.width_px * 1.5f,
+         int(none.edges.size()), int(none.switches.size()), int(none.loops.size()),
+         int(std::count(hints.paint.begin(), hints.paint.end(), 2)));
+  for (const auto& f : none.fits) printf("  %s\n", tracking::describe(f.map).c_str());
+  TEST_ASSERT_FALSE(none.ok);
+  TEST_ASSERT_TRUE(photo::result_json(none).rfind("{\"ok\":false,", 0) == 0);
+  // bad hints
+  TEST_ASSERT_FALSE(photo::parse_hints("{\"track\":5}", img.w, img.h, &hints, &err));
+  TEST_ASSERT_FALSE(photo::parse_hints("[1,2", img.w, img.h, &hints, &err));
+  TEST_ASSERT_TRUE(photo::parse_hints("", img.w, img.h, &hints, &err));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_photo_from_above);
   RUN_TEST(test_photo_tilted);
   RUN_TEST(test_photo_dim_and_noisy);
+  RUN_TEST(test_photo_hints_and_json);
   return UNITY_END();
 }

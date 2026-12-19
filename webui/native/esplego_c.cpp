@@ -7,6 +7,9 @@
 #include <vector>
 
 #include "api_json.h"
+#include "json_out.h"
+#include "photo.h"
+#include "photo_json.h"
 #include "pipeline.h"
 #include "replay_csv.h"
 #include "run_summary.h"
@@ -164,6 +167,28 @@ int32_t esp_replay_file(EspPipeline* h, const char* path, float every_s, EspRepl
     return ok ? 1 : 0;
   } catch (...) {
     return 0;
+  }
+}
+
+char* esp_photo_map(const uint8_t* rgba, int32_t w, int32_t h, const char* hints_utf8) {
+  if (!rgba || w < 1 || h < 1 || w > 4000 || h > 4000) return nullptr;
+  try {
+    photo::Image img;
+    img.w = w;
+    img.h = h;
+    img.rgba.assign(rgba, rgba + size_t(w) * size_t(h) * 4);
+    photo::Hints hints;
+    std::string err;
+    if (!photo::parse_hints(hints_utf8 ? hints_utf8 : "", w, h, &hints, &err)) {
+      tracking::JsonOut j;
+      j.raw("{\"ok\":false,\"why\":");
+      j.str(err.c_str());
+      j.raw("}");
+      return dup(j.s);
+    }
+    return dup(photo::result_json(photo::read_track(img, hints)));
+  } catch (...) {
+    return nullptr;
   }
 }
 

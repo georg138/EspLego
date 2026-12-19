@@ -127,6 +127,10 @@ public static unsafe partial class EspTracking
     public static extern int esp_replay_file(EspPipeline* h, [NativeTypeName("const char *")] sbyte* path_utf8, float every_s, [NativeTypeName("EspReplayCallback")] delegate* unmanaged[Cdecl]<void*, EspState*, void> cb, void* user);
 
     [DllImport("esplego_tracking", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    [return: NativeTypeName("char *")]
+    public static extern sbyte* esp_photo_map([NativeTypeName("const uint8_t *")] byte* rgba, [NativeTypeName("int32_t")] int w, [NativeTypeName("int32_t")] int h, [NativeTypeName("const char *")] sbyte* hints_utf8);
+
+    [DllImport("esplego_tracking", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern void esp_free(void* p);
 }
 

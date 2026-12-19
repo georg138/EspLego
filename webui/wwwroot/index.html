@@ -81,6 +81,36 @@
         <div id="snapmsg" class="note"></div>
       </div>
     </div>
+    <!-- a map from a photo of the layout: found by itself, corrected by clicking -->
+    <div class="mapbox photo">
+      <h3>From a photo</h3>
+      <p class="note">One photo of the whole layout from above: as high as possible, in even light, nothing lying on the track.
+        The track is found by itself; correct it with the tools, then save it as a layout and push it from Saved layouts.</p>
+      <div class="row"><label>Photo <input type="file" id="ph-file" accept="image/*" capture="environment"></label>
+        <span id="ph-busy" class="note"></span></div>
+      <div class="row" id="ph-tools">
+        <button data-tool="track" title="click a piece of track: its colour is track">Click: track</button>
+        <button data-tool="floor" title="click the floor: its colour is floor">Click: floor</button>
+        <button data-tool="paint1" title="paint over gaps (under a bridge, a shadow)">Brush: track</button>
+        <button data-tool="paint2" title="paint out what is not track (a train, a box)">Brush: floor</button>
+        <button data-tool="flip" title="click a switch whose points face the wrong way">Click: turn a switch</button>
+        <label>brush <input type="range" id="ph-size" min="4" max="80" value="20"></label>
+        <button id="ph-undo">Undo</button><button id="ph-reset">Reset</button>
+      </div>
+      <div class="row"><label><input type="checkbox" id="ph-mask" checked> track found</label>
+        <label><input type="checkbox" id="ph-lines"> centre lines</label>
+        <label><input type="checkbox" id="ph-pieces" checked> pieces</label>
+        <label>track width <input type="number" id="ph-width" value="6.4" min="2" max="20" step="0.1" style="width:5em"> cm</label></div>
+      <div class="split">
+        <div><canvas id="ph-canvas" class="photo"></canvas></div>
+        <div>
+          <svg id="photomap" class="map small" preserveAspectRatio="xMidYMid meet"></svg>
+          <div id="ph-result" class="kv"></div>
+          <div id="ph-msg" class="note"></div>
+          <div class="row"><input id="ph-name" placeholder="name" size="14"><button id="ph-save" disabled>Save as layout</button></div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- RECORDINGS: kept off the device, replayed through the tracking code -->

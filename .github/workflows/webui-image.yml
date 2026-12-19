@@ -7,12 +7,14 @@ on:
     paths:
       - "webui/**"
       - "train-tracker/lib/tracking/**"
+      - "train-tracker/lib/photo/**"
       - ".config/dotnet-tools.json"
       - ".github/workflows/webui-image.yml"
   pull_request:
     paths:
       - "webui/**"
       - "train-tracker/lib/tracking/**"
+      - "train-tracker/lib/photo/**"
       - ".config/dotnet-tools.json"
       - ".github/workflows/webui-image.yml"
   workflow_dispatch:

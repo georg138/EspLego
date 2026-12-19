@@ -1,4 +1,4 @@
-# Build context: the repo root (the native library needs train-tracker/lib/tracking):
+# Build context: the repo root (the native library needs train-tracker/lib/tracking and lib/photo):
 #   podman build -f webui/Containerfile -t esplego-webui .
 # .NET 11 is GA (11.0.x); the plain 11.0 tags follow it.
 
@@ -9,6 +9,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY train-tracker/lib/tracking train-tracker/lib/tracking
+COPY train-tracker/lib/photo train-tracker/lib/photo
 COPY webui/native webui/native
 RUN cmake -S webui/native -B /out -DCMAKE_BUILD_TYPE=Release \
  && cmake --build /out --target esplego_tracking -j"$(nproc)"
