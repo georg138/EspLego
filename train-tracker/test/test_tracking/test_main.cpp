@@ -14,6 +14,7 @@
 #include "fleet.h"
 #include "lap_finder.h"
 #include "lap_stats.h"
+#include "photo_layout.h"
 #include "piece_fit.h"
 #include "pipeline.h"
 #include "replay_csv.h"
@@ -2376,6 +2377,39 @@ void test_loops_and_zone_of_figure8() {
   TEST_ASSERT_TRUE(coord::find_zones({*up, *up}, 50).no_room >= 0);
 }
 
+// The figure 8 from a drawing of its two loops (as from a photo): a frozen layout with both
+// switches, the same crossing as the learned one, and the gyro scale left as it was.
+void test_photo_layout_figure8() {
+  std::vector<FitPt> marks;
+  const auto up = drawing(fig8_upper(), 0.96f, 0.01f, 0.3f, 11, {0.5f}, &marks);
+  const auto lo = drawing(fig8_lower(), 0.96f, 0.01f, 0.3f, 12);
+  const auto fits = fit_loops({up, lo}, marks);
+  const PhotoLayout pl = photo_layout(fits);
+  printf("photo layout: ok %d, %d routes, %d switches %s\n", pl.ok, pl.routes, pl.switches,
+         pl.why.c_str());
+  TEST_ASSERT_TRUE(pl.ok);
+  TEST_ASSERT_EQUAL_INT(2, pl.routes);
+  TEST_ASSERT_EQUAL_INT(2, pl.switches);
+  Pipeline p;
+  p.yaw.set_scale(0.985f);
+  TEST_ASSERT_TRUE(p.load_layout(pl.text));
+  TEST_ASSERT_TRUE(p.frozen());
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.985f, p.yaw.scale());
+  const auto ls = p.gloc.loops();
+  TEST_ASSERT_EQUAL_INT(4, int(ls.size()));
+  const LoopPath *a = loop_by_exit(ls, 2, 0), *b = loop_by_exit(ls, 1, 1);
+  if (!a || !b) {  // which switch is "0" depends on the drawing: the other way round
+    a = loop_by_exit(ls, 2, 1);
+    b = loop_by_exit(ls, 1, 0);
+  }
+  TEST_ASSERT_TRUE(a && b);
+  const coord::ZoneMap z = coord::find_zones({*a, *b}, 50);
+  TEST_ASSERT_EQUAL_INT(-1, z.no_room);
+  TEST_ASSERT_EQUAL_INT(1, z.zones);
+  for (int i = 0; i < 2; i++)
+    TEST_ASSERT_FLOAT_WITHIN(8.0f, 54.0f, z.pass[i][0].out - z.pass[i][0].in);
+}
+
 // A train kept to one loop of the figure 8: always found there; and when a
 // switch sends it onto the other loop, noticed.
 static void run_on_loop(bool upper, bool wrong, double* sure, double* off_cm) {
@@ -2442,14 +2476,28 @@ void test_locator_keeps_to_loop() {
 // The same on real runs: run 33 drives the upper loop only (saved layout of
 // run 22, kept to that loop); run 22 itself leaves the upper loop.
 void test_recorded_runs_on_loop() {
-  std::string layout;
+  std::string learned;
   {
     Pipeline p;
     std::vector<Segment> v;
     replay_into(p, "run_022.csv", &v);
-    layout = p.save_layout();
+    learned = p.save_layout();
   }
+  // the same track from a drawing of it (as from a photo), with the gyro scale the device
+  // learned (a pushed photo layout keeps it)
+  std::string photo;
+  {
+    std::vector<FitPt> marks;
+    const auto up = drawing(fig8_upper(), 0.97f, 0.0f, 0.3f, 21, {0.5f}, &marks);
+    const auto lo = drawing(fig8_lower(), 0.97f, 0.0f, 0.3f, 22);
+    const PhotoLayout pl = photo_layout(fit_loops({up, lo}, marks));
+    TEST_ASSERT_TRUE(pl.ok);
+    photo = learned.substr(0, learned.find('\n') + 1) + pl.text;
+  }
+  for (int which = 0; which < 2; which++)
   for (const char* run : {"run_033.csv", "run_022.csv"}) {
+    const std::string& layout = which ? photo : learned;
+    const char* from = which ? "photo" : "learned";
     Pipeline p;
     TEST_ASSERT_TRUE(p.load_layout(layout));
     p.set_frozen(true);
@@ -2481,8 +2529,8 @@ void test_recorded_runs_on_loop() {
       if (off_s < 0) ++n, ok += q.gloc.sure();
       if (q.gloc.off_loop() && off_s < 0) off_s = t;
     });
-    printf("%s kept to its loop from %.1f s: sure %.1f %%, off the loop at %.1f s\n", run, set_s,
-           n ? 100.0 * ok / n : 0.0, off_s);
+    printf("%s on the %s map: kept to its loop from %.1f s: sure %.1f %%, off the loop at %.1f s\n",
+           run, from, set_s, n ? 100.0 * ok / n : 0.0, off_s);
     TEST_ASSERT_TRUE(n > 0);
     TEST_ASSERT_TRUE(ok > n * 9 / 10);
     if (run[5] == '3') TEST_ASSERT_TRUE(off_s < 0);
@@ -2562,6 +2610,7 @@ int main() {
   RUN_TEST(test_replay_csv_with_train_b);
   RUN_TEST(test_feed_stats);
   RUN_TEST(test_loops_and_zone_of_figure8);
+  RUN_TEST(test_photo_layout_figure8);
   RUN_TEST(test_locator_keeps_to_loop);
   RUN_TEST(test_recorded_runs_on_loop);
   return UNITY_END();
