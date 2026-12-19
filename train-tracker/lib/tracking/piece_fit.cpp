@@ -75,6 +75,8 @@ struct Draft {
   Pose origin{0, 0, 0};
   std::vector<FitPt> q;     // the drawing (x scale), smoothed, every 1 cm
   std::vector<FitPt> sw;    // the switches (x scale)
+  std::vector<MustSwitch> must;  // where this loop takes a switch's diverging branch (x scale)
+  bool known = false;            // ... and nowhere else (the photo's graph says so)
   std::vector<FitPt> guide; // x, y; heading in guide_h
   std::vector<float> guide_h;
 };
@@ -251,9 +253,40 @@ float pos_cost(const std::vector<Unit>& units, Pose* origin, const Grid& g,
 
 // Hill climbing on the unit list: a curve piece's radius swapped, two neighbours swapped,
 // a straight added or taken away. Switch S-bends stay as they are.
+// For each MustSwitch: how far the nearest facing S-bend of the lap starts / trailing one ends.
+// Known: and must_cost for each S-bend where the loop takes no diverging branch.
+float missing_cost(const std::vector<Unit>& us, const Pose& o, const std::vector<MustSwitch>& must,
+                   bool known, const FitParams& fp, const TrackMap::Params& mp) {
+  if (must.empty() && !known) return 0;
+  std::vector<MustSwitch> got;
+  Pose p = o;
+  for (Unit u : us) {
+    const Pose a = p;
+    for (const Part& pt : parts(u, mp)) move(&p, pt.r > 0 ? pt.turn : 0, pt.r, part_len(pt));
+    if (u >= FACE_L && u < TRAIL_L) got.push_back({a.x, a.y, true});
+    if (u >= TRAIL_L) got.push_back({p.x, p.y, false});
+  }
+  float c = 0;  // growing with the distance (squared), all of it from switch_near_cm on
+  for (const MustSwitch& m : must) {
+    float d2 = fp.switch_near_cm * fp.switch_near_cm;
+    for (const MustSwitch& e : got)
+      if (e.facing == m.facing)
+        d2 = std::min(d2, (e.x - m.x) * (e.x - m.x) + (e.y - m.y) * (e.y - m.y));
+    c += fp.must_cost * d2 / (fp.switch_near_cm * fp.switch_near_cm);
+  }
+  if (known)
+    for (const MustSwitch& e : got) {
+      bool wanted = false;
+      for (const MustSwitch& m : must)
+        wanted = wanted || (e.facing == m.facing && std::hypot(e.x - m.x, e.y - m.y) < fp.switch_near_cm);
+      if (!wanted) c += fp.must_cost;
+    }
+  return c;
+}
+
 std::vector<Unit> refine(std::vector<Unit> units, Pose* origin, const std::vector<FitPt>& q,
-                         const std::vector<FitPt>& switches, const FitParams& fp,
-                         const TrackMap::Params& mp) {
+                         const std::vector<FitPt>& switches, const std::vector<MustSwitch>& must,
+                         bool known, const FitParams& fp, const TrackMap::Params& mp) {
   auto near_sw = [&](const Pose& p) {
     for (const FitPt& s : switches)
       if (std::hypot(s.x - p.x, s.y - p.y) < fp.switch_near_cm) return true;
@@ -277,13 +310,15 @@ std::vector<Unit> refine(std::vector<Unit> units, Pose* origin, const std::vecto
   const Grid g(q);
   Pose org = *origin;
   float best = pos_cost(units, &org, g, fp, mp);
+  best += missing_cost(units, org, must, known, fp, mp);
   for (int iter = 0; iter < 20; iter++) {
     std::vector<Unit> best_u;
     Pose best_o = org;
     auto tryit = [&](const std::vector<Unit>& cand) {
       if (!switches_ok(cand, org)) return;
       Pose o = org;
-      const float c = pos_cost(cand, &o, g, fp, mp);
+      float c = pos_cost(cand, &o, g, fp, mp);
+      c += missing_cost(cand, o, must, known, fp, mp);
       if (c < best - 1.0f) {
         best = c;
         best_u = cand;
@@ -313,7 +348,7 @@ std::vector<Unit> refine(std::vector<Unit> units, Pose* origin, const std::vecto
           }
         }
       // up to three units in a row -> one or two turning as much, about as long
-      for (int w = 2; w <= 3 && i + w <= n; w++) {
+      for (int w = 2; w <= 4 && i + w <= n; w++) {
         int want = 0;
         float len = 0;
         bool fixed = false;
@@ -656,10 +691,11 @@ FitResult finish(const Draft& d, const FitParams& fp, const TrackMap::Params& mp
   // a last check in position (the heading match can confuse an R40 piece with an R56 one,
   // or misplace a piece by one): small swaps kept while the lap fits the drawing better
   Pose org = d.origin;
-  const std::vector<Unit> units = refine(d.units, &org, d.q, d.sw, fp, mp);
+  const std::vector<Unit> units = refine(d.units, &org, d.q, d.sw, d.must, d.known, fp, mp);
   {
     Pose o = org;
     res.score = pos_cost(units, &o, Grid(d.q), fp, mp);
+    res.score += missing_cost(units, o, d.must, d.known, fp, mp);
   }
   res.map.set_params(mp);
   res.map.set_elems(to_elems(units), org.h);
@@ -698,16 +734,28 @@ Draft fit_best(const std::vector<FitPt>& loop, const std::vector<FitPt>& switche
 std::vector<FitResult> fit_loops(const std::vector<std::vector<FitPt>>& loops,
                                  const std::vector<FitPt>& switches, const FitParams& fp,
                                  const TrackMap::Params& mp) {
-  auto at = [&](float k, int ranks) {
+  return fit_loops(loops, switches, {}, fp, mp);
+}
+
+std::vector<FitResult> fit_loops(const std::vector<std::vector<FitPt>>& loops,
+                                 const std::vector<FitPt>& switches,
+                                 const std::vector<std::vector<MustSwitch>>& must, const FitParams& fp,
+                                 const TrackMap::Params& mp) {
+  auto one = [&](size_t i, float k, int ranks) {
     std::vector<FitPt> sw(switches);
     for (auto& p : sw) p.x *= k, p.y *= k;
+    std::vector<FitPt> l(loops[i]);
+    for (auto& p : l) p.x *= k, p.y *= k;
+    Draft d = fit_best(l, sw, fp, mp, ranks);
+    d.scale = k;
+    d.known = i < must.size();
+    if (d.known)
+      for (MustSwitch m : must[i]) d.must.push_back({m.x * k, m.y * k, m.facing});
+    return d;
+  };
+  auto at = [&](float k, int ranks) {
     std::vector<Draft> rs;
-    for (const auto& loop : loops) {
-      std::vector<FitPt> l(loop);
-      for (auto& p : l) p.x *= k, p.y *= k;
-      rs.push_back(fit_best(l, sw, fp, mp, ranks));
-      rs.back().scale = k;
-    }
+    for (size_t i = 0; i < loops.size(); i++) rs.push_back(one(i, k, ranks));
     return rs;
   };
   // all loops must fit; then the least score per cm of track (a larger scale makes the
@@ -768,6 +816,25 @@ std::vector<FitResult> fit_loops(const std::vector<std::vector<FitPt>>& loops,
   }
   if (out.empty())
     for (const Draft& d : cand[0].second) out.push_back(finish(d, fp, mp));
+  if (fp.loop_scale <= 0 || out.empty() || !out[0].ok) return out;
+  // each loop on its own around the common scale, all checked in position (the heading match
+  // alone does not tell nearby scales apart)
+  const float k0 = out[0].scale;
+  for (size_t i = 0; i < loops.size(); i++) {
+    std::vector<std::pair<float, Draft>> ds;
+    const float lstep = std::max(step, 0.01f);
+    for (float k = k0 * (1 - fp.loop_scale); k <= k0 * (1 + fp.loop_scale) + 1e-4f; k += lstep) {
+      if (std::fabs(k - k0) < lstep / 2) continue;
+      Draft d = one(i, k, 3);
+      if (d.ok) ds.push_back({d.score / k, std::move(d)});
+    }
+    std::sort(ds.begin(), ds.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    float have = out[i].ok ? out[i].score / out[i].scale : 1e30f;
+    for (size_t c = 0; c < ds.size(); c++) {
+      FitResult f = finish(ds[c].second, fp, mp);
+      if (f.ok && f.score / f.scale < have) have = f.score / f.scale, out[i] = std::move(f);
+    }
+  }
   return out;
 }
 

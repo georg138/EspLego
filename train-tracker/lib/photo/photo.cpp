@@ -669,6 +669,25 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
   // 3. tilt and scale. A photo at a tilt maps the floor by X = k x / d, Y = -k y / d with
   // d = 1 + g x + h y: lengths in px grow with about d^1.5 (1/d^2 along the tilt, 1/d across),
   // so width^(2/3) is fitted linearly in x and y.
+  // The width at the sleepers: between them the floor shows up to the rails, so within a
+  // sleeper pitch or two along the centre line the upper part (70th percentile: a sleeper,
+  // not the noise of the band's edge) counts.
+  std::vector<float> win;
+  auto sleeper_width = [&](const Edge& e, int i) {
+    const int k = std::max(2, int(0.5f * res.width_px)), n = int(e.x.size());
+    win.clear();
+    for (int j = std::max(0, i - k); j <= std::min(n - 1, i + k); j++)
+      win.push_back(2 * dist[size_t(e.y[j]) * w + size_t(e.x[j])]);
+    const size_t at = win.size() * 7 / 10;
+    std::nth_element(win.begin(), win.begin() + at, win.end());
+    return win[at];
+  };
+  {
+    std::vector<float> wd;
+    for (const Edge& e : res.edges)
+      for (size_t i = 0; i < e.x.size(); i += 3) wd.push_back(sleeper_width(e, int(i)));
+    if (!wd.empty()) res.width_px = median(wd);
+  }
   {
     double s00 = 0, s01 = 0, s02 = 0, s11 = 0, s12 = 0, s22 = 0, t0 = 0, t1 = 0, t2 = 0;
     for (const Edge& e : res.edges)
@@ -678,7 +697,7 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
           near = near || std::hypot(nd.x - e.x[i], nd.y - e.y[i]) < 2 * res.width_px;
         if (near) continue;
         const double x = e.x[i] - w / 2.0, y = e.y[i] - h / 2.0,
-                     v = std::pow(2.0 * dist[size_t(e.y[i]) * w + size_t(e.x[i])], 2.0 / 3);
+                     v = std::pow(double(sleeper_width(e, int(i))), 2.0 / 3);
         s00 += 1, s01 += x, s02 += y, s11 += x * x, s12 += x * y, s22 += y * y;
         t0 += v, t1 += x * v, t2 += y * v;
       }
@@ -743,9 +762,40 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
     sw.px = nd.x + ux[stem] * fork_px;
     sw.py = nd.y + uy[stem] * fork_px;
     for (int i = 0; i < 3; i++) sw.edges[i] = nd.ends[(stem + i) % 3].first;
+    {  // the straight branch stays on the line of the points, the diverging one is a track
+       // width or more off it a bit past the fork
+      auto pt = [&](int slot, int idx) {  // idx px along the edge from this fork
+        const Edge& e = res.edges[nd.ends[slot].first];
+        const int len = int(e.x.size()), j = std::max(0, std::min(len - 1, idx));
+        const bool at_a = nd.ends[slot].second == 0;
+        return std::make_pair(at_a ? e.x[j] : e.x[len - 1 - j], at_a ? e.y[j] : e.y[len - 1 - j]);
+      };
+      const int slen = int(res.edges[nd.ends[stem].first].x.size());
+      const int i2 = std::min(slen / 2, int(4 * res.width_px)), i1 = std::max(0, i2 - int(1.5f * res.width_px));
+      const auto s1 = pt(stem, i1), s2 = pt(stem, i2);
+      float lx = s1.first - s2.first, ly = s1.second - s2.second;
+      const float ll = std::max(1e-3f, std::hypot(lx, ly));
+      lx /= ll, ly /= ll;
+      auto off = [&](int slot) {
+        const auto q = pt(slot, int(2.5f * res.width_px));
+        return std::fabs((q.first - s2.first) * ly - (q.second - s2.second) * lx);
+      };
+      sw.diverging = off((stem + 1) % 3) > off((stem + 2) % 3) ? sw.edges[1] : sw.edges[2];
+    }
     sw_of[n] = int(res.switches.size());
     res.switches.push_back(sw);
     std::rotate(nodes[n].ends.begin(), nodes[n].ends.begin() + stem, nodes[n].ends.end());
+  }
+
+  // two switches points to points (their stems are one edge): both points lie in its middle
+  for (Switch& sw : res.switches) {
+    const Edge& e = res.edges[sw.edges[0]];
+    if (e.a < 0 || e.b < 0 || e.a == e.b) continue;
+    int stems = 0;
+    for (const Switch& o : res.switches) stems += o.edges[0] == sw.edges[0];
+    if (stems != 2 || e.x.size() > 10 * res.width_px) continue;
+    sw.px = e.x[e.x.size() / 2];
+    sw.py = e.y[e.y.size() / 2];
   }
 
   // 5. drivable loops: into a switch at its points, out by either branch; in by a branch,
@@ -910,13 +960,28 @@ Result read_track(const Image& img, const Hints& hints, const tracking::FitParam
 
   // 6. pieces and layout
   tracking::FitParams fp = fp_in;
-  // the scale from the track's width is good to ~3 %: searched only that far (a wider search
-  // lets an R56 piece stand in for an R40 one to make up a wrong length)
-  fp.scale_lo = 0.94f;
-  fp.scale_hi = 1.06f;
+  // the scale from the track's width is good to ~10 % (sleeper gaps, the band's edge), the
+  // same for all loops; then each loop within 4 % of that (what the tilt model misses)
+  fp.scale_lo = 0.85f;
+  fp.scale_hi = 1.15f;
+  fp.loop_scale = 0.04f;
   fp.scale_step = 0.005f;
   fp.switch_near_cm = std::max(fp.switch_near_cm, 15.0f);
-  res.fits = tracking::fit_loops(res.loops_cm, res.points_cm, fp);
+  // where each loop takes a switch's diverging branch: an S-bend there
+  // (out of the switch along it: facing, into it: trailing)
+  std::vector<std::vector<tracking::MustSwitch>> must(res.loops.size());
+  for (size_t i = 0; i < res.loops.size(); i++)
+    for (int ref : res.loops[i]) {
+      const int e = std::abs(ref) - 1;
+      const int from = ref > 0 ? res.edges[e].a : res.edges[e].b,
+                to = ref > 0 ? res.edges[e].b : res.edges[e].a;
+      for (int n : {from, to}) {
+        const int k = n >= 0 ? sw_of[n] : -1;
+        if (k < 0 || res.switches[k].diverging != e) continue;
+        must[i].push_back({res.points_cm[k].x, res.points_cm[k].y, n == from});
+      }
+    }
+  res.fits = tracking::fit_loops(res.loops_cm, res.points_cm, must, fp);
   res.layout = tracking::photo_layout(res.fits);
   res.ok = res.layout.ok;
   if (!res.ok) {

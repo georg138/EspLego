@@ -39,6 +39,7 @@ struct Switch {
   float x, y;              // where the centre line forks (px)
   float px, py;            // its points end (px)
   int edges[3];            // the edges meeting there; edges[0] leads to the points
+  int diverging = -1;      // edges[1] or edges[2]: the branch turning away from the points' line
 };
 
 struct Edge {

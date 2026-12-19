@@ -11,6 +11,19 @@
 #include "../test_tracking/car_sim.h"
 #include "photo.h"
 #include "photo_json.h"
+#include "pipeline.h"
+#include "replay_csv.h"
+
+// stb_image (public domain, test only): the real photo is a JPEG
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO_WARNINGS
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#include "stb_image.h"
+#pragma GCC diagnostic pop
 
 using tracking::FitPt;
 
@@ -254,11 +267,94 @@ void test_photo_hints_and_json() {
   TEST_ASSERT_TRUE(photo::parse_hints("", img.w, img.h, &hints, &err));
 }
 
+static std::string data_path(const char* name) {
+  std::string path = __FILE__;
+  return path.substr(0, path.find_last_of('/')) + "/../data/" + name;
+}
+
+// A real phone photo of the figure 8 (test/data/photo_fig8.jpg, 1381 x 1600, as the web
+// page sends it): light wooden floor, a train standing on the upper loop, loose pieces
+// beside it. Both loops and both switches; the lower loop exactly as learned by driving
+// (s4 L8 s4 L8), the upper one with the junction pair. Its edge near the photo's border
+// reads a piece or two as R56 where the learned map has R40, so instead of the pieces
+// the test drives on it: the recorded runs locate on it as on the learned map.
+void test_photo_real_figure8() {
+  int w = 0, h = 0, n = 0;
+  uint8_t* px = stbi_load(data_path("photo_fig8.jpg").c_str(), &w, &h, &n, 4);
+  TEST_ASSERT_NOT_NULL(px);
+  photo::Image img;
+  img.w = w, img.h = h;
+  img.rgba.assign(px, px + size_t(w) * h * 4);
+  stbi_image_free(px);
+  const photo::Result r = photo::read_track(img);
+  printf("real photo: ok %d (%s), width %.1f px, %.4f cm/px, %d switches, %d loops\n", r.ok,
+         r.why.c_str(), r.width_px, r.k, int(r.switches.size()), int(r.fits.size()));
+  std::string lower, upper;
+  for (const auto& f : r.fits) {
+    const std::string d = tracking::describe(f.map);
+    printf("  %s (scale %.3f, rms %.2f, closure %.2f)\n", d.c_str(), f.scale, f.rms_cm, f.closure_cm);
+    (d.find('P') != std::string::npos || d.find('Q') != std::string::npos ? upper : lower) = d;
+  }
+  TEST_ASSERT_TRUE(r.ok);
+  TEST_ASSERT_TRUE(r.layout.ok);
+  TEST_ASSERT_EQUAL(2, r.layout.routes);
+  TEST_ASSERT_EQUAL(2, r.layout.switches);
+  TEST_ASSERT_TRUE(lower == "s4 L8 s4 L8" || lower == "s4 R8 s4 R8");
+  TEST_ASSERT_TRUE(upper.find("P2") != std::string::npos || upper.find("Q2") != std::string::npos);
+
+  // drive on it: the gyro scale and speed model as the device learned them on run 22 / 33
+  std::string learned, speed;
+  {
+    tracking::Pipeline p;
+    TEST_ASSERT_TRUE(tracking::replay_csv_file(p, data_path("run_022.csv").c_str()));
+    learned = p.save_layout();
+    tracking::Pipeline q;
+    TEST_ASSERT_TRUE(tracking::replay_csv_file(q, data_path("run_033.csv").c_str()));
+    speed = q.speed.save();
+  }
+  const std::string layout = learned.substr(0, learned.find('\n') + 1) + r.layout.text;
+  for (const char* run : {"run_033.csv", "run_022.csv"}) {
+    tracking::Pipeline p;
+    TEST_ASSERT_TRUE(p.load_layout(layout));
+    p.set_frozen(true);
+    p.speed.load(speed.c_str());
+    long n_on = 0, sure = 0;
+    double off_s = -1, since = -1;
+    tracking::replay_csv_file(p, data_path(run).c_str(), [&](const tracking::Pipeline& q,
+                                                            const tracking::Sample&) {
+      auto& w = const_cast<tracking::Pipeline&>(q);
+      const double t = q.last_t_us() / 1e6 - 1.5;
+      if (!q.gloc.on_loop()) {  // sure for 4 s: kept to the one loop it is on
+        int seg, dir;
+        if (!q.gloc.sure() || q.yaw.stationary()) since = -1;
+        else if (since < 0) since = t;
+        if (since < 0 || t - since < 4) return;
+        if (q.gloc.best_run() < 0 || !q.gloc.best_seg(&seg, &dir)) return;
+        int hits = 0;
+        tracking::LoopPath l;
+        for (const auto& x : q.gloc.loops())
+          if (x.find(seg, dir) >= 0) ++hits, l = x;
+        if (hits == 1) w.gloc.set_loop(&l);
+        return;
+      }
+      if (off_s < 0) ++n_on, sure += q.gloc.sure();
+      if (q.gloc.off_loop() && off_s < 0) off_s = t;
+    });
+    printf("  %s on the real photo's map: sure %.1f %% on its loop, off it at %.1f s\n", run,
+           n_on ? 100.0 * sure / n_on : 0.0, off_s);
+    TEST_ASSERT_TRUE(n_on > 0);
+    TEST_ASSERT_TRUE(sure > n_on * 9 / 10);
+    if (run[5] == '3') TEST_ASSERT_TRUE(off_s < 0);  // run 33 stays on the upper loop
+    else TEST_ASSERT_TRUE(off_s > 0);                // run 22 leaves it
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_photo_from_above);
   RUN_TEST(test_photo_tilted);
   RUN_TEST(test_photo_dim_and_noisy);
   RUN_TEST(test_photo_hints_and_json);
+  RUN_TEST(test_photo_real_figure8);
   return UNITY_END();
 }

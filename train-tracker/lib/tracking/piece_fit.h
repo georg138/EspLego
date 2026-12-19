@@ -21,6 +21,13 @@ struct FitPt {
   float w = 1;  // how much the point counts: 0 = only fills a gap (e.g. beside a switch)
 };
 
+// Where a loop takes a switch's diverging branch: out of the points (facing, the S-bend
+// starts there) or into them (trailing, it ends there).
+struct MustSwitch {
+  float x, y;
+  bool facing;
+};
+
 struct FitParams {
   float switch_near_cm = 10.0f;  // a diverging S-bend starts / ends this near a switch's points
   // Each new element (a curve starting, a radius or direction change, a switch) costs this
@@ -31,6 +38,11 @@ struct FitParams {
   // at scale_lo..scale_hi in steps of scale_step, the same for all loops of a photo.
   // Equal: that scale only.
   float scale_lo = 0.9f, scale_hi = 1.1f, scale_step = 0.0125f;
+  // Then each loop alone within +-loop_scale of that (a photo's tilt is not undone exactly,
+  // so a loop far from another can look a few % larger). 0: one scale for all.
+  float loop_scale = 0.0f;
+  // A loop's MustSwitch without its S-bend there costs this much (in the position check).
+  float must_cost = 2000.0f;
 };
 
 struct FitResult {
@@ -61,6 +73,13 @@ std::string describe(const TrackMap& m);
 std::vector<FitResult> fit_loops(const std::vector<std::vector<FitPt>>& loops,
                                  const std::vector<FitPt>& switches,
                                  const FitParams& fp = FitParams(),
+                                 const TrackMap::Params& mp = TrackMap::Params());
+// ... knowing, per loop, where it takes a switch's diverging branch (from the photo's track
+// graph): the fit uses an S-bend there, facing or trailing as given, and nowhere else (or
+// pays must_cost).
+std::vector<FitResult> fit_loops(const std::vector<std::vector<FitPt>>& loops,
+                                 const std::vector<FitPt>& switches,
+                                 const std::vector<std::vector<MustSwitch>>& must, const FitParams& fp,
                                  const TrackMap::Params& mp = TrackMap::Params());
 
 }  // namespace tracking

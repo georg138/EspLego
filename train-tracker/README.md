@@ -340,7 +340,7 @@ flexible track (they show as a loop that does not close). Switches must not be
 closer together than about a track width apart unless points to points, as in the
 figure 8.
 
-Code: `lib/photo/` (pure C++, host-tested in `test/test_photo` with synthetic photos;
+Code: `lib/photo/` (pure C++, host-tested in `test/test_photo` with synthetic photos and one real phone photo, `test/data/photo_fig8.jpg`; a HEIC photo the browser cannot open must be saved as JPEG first;
 not in the firmware), `lib/tracking/piece_fit` (pieces from a drawn loop) and
 `photo_layout` (the loops as a frozen layout); in the web UI `POST /api/photo/map`
 (photo never stored) and `esp_photo_map` in the C ABI.

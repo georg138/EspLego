@@ -331,7 +331,13 @@ $('#ph-file').onchange = async e => {
     cv.width = ph.w; cv.height = ph.h;
     phDraw();
     phRun();
-  } catch (err) { $('#ph-msg').textContent = 'cannot read the photo: ' + err; }
+  } catch (err) {
+    // iPhones save HEIC, which most browsers other than Safari cannot open
+    const heic = /\.hei[cf]$/i.test(f.name) || /hei[cf]/i.test(f.type);
+    $('#ph-msg').textContent = heic
+      ? 'This browser cannot open HEIC photos. Save the photo as JPEG first (on an iPhone: Settings > Camera > Formats > Most Compatible, or share it as JPEG; on a Mac: open it in Preview, File > Export > JPEG), or open this page in Safari.'
+      : 'cannot read the photo: ' + err;
+  }
 };
 function phHints() {
   const h = { track: [], floor: [], flip: [], brush: [] };
