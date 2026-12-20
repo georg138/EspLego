@@ -109,7 +109,14 @@ public class NativeTests
     public void A_hundred_pipelines_do_not_leak()
     {
         var layout = File.ReadAllText(Repo.Data("layout_wrong_switches.txt"));
-        static long Rss() { GC.Collect(); GC.WaitForPendingFinalizers(); return Process.GetCurrentProcess().WorkingSet64; }
+        static long Rss()
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            // glibc keeps freed memory in its heaps (RSS only grows): hand it back first
+            if (OperatingSystem.IsLinux()) MallocTrim(0);
+            return Process.GetCurrentProcess().WorkingSet64;
+        }
         void One()
         {
             using var p = new TrackingPipeline();
@@ -125,6 +132,9 @@ public class NativeTests
         // one replay holds a few MB while it runs; a leak of that per pipeline would be 100s of MB
         Assert.True(grown < 30L * 1024 * 1024, $"RSS grew by {grown / 1024 / 1024} MB");
     }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "malloc_trim")]
+    private static extern int MallocTrim(nuint pad);
 
     // A photo of an oval (4 straights, 8 R40 each way round), drawn here: one loop, no
     // switches; and an empty floor gives no layout, saying why.
