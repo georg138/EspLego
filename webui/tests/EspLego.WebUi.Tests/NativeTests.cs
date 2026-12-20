@@ -109,12 +109,17 @@ public class NativeTests
     public void A_hundred_pipelines_do_not_leak()
     {
         var layout = File.ReadAllText(Repo.Data("layout_wrong_switches.txt"));
+        // Linux: the bytes glibc's malloc has handed out and not got back (RSS there also counts
+        // what glibc keeps after a free, and the managed heap); elsewhere RSS
         static long Rss()
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            // glibc keeps freed memory in its heaps (RSS only grows): hand it back first
-            if (OperatingSystem.IsLinux()) MallocTrim(0);
+            if (OperatingSystem.IsLinux())
+            {
+                var m = MallInfo2();
+                return (long)(m.uordblks + m.hblkhd);
+            }
             return Process.GetCurrentProcess().WorkingSet64;
         }
         void One()
@@ -130,11 +135,16 @@ public class NativeTests
         for (var i = 0; i < 100; i++) One();
         var grown = Rss() - before;
         // one replay holds a few MB while it runs; a leak of that per pipeline would be 100s of MB
-        Assert.True(grown < 30L * 1024 * 1024, $"RSS grew by {grown / 1024 / 1024} MB");
+        Assert.True(grown < 30L * 1024 * 1024, $"memory in use grew by {grown / 1024 / 1024} MB");
     }
 
-    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "malloc_trim")]
-    private static extern int MallocTrim(nuint pad);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MallInfo
+    {
+        public nuint arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost;
+    }
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "mallinfo2")]
+    private static extern MallInfo MallInfo2();
 
     // A photo of an oval (4 straights, 8 R40 each way round), drawn here: one loop, no
     // switches; and an empty floor gives no layout, saying why.
