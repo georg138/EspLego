@@ -1,5 +1,6 @@
 #include "photo_json.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>

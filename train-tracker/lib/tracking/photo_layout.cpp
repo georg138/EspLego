@@ -1,5 +1,6 @@
 #include "photo_layout.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace tracking {
