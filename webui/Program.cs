@@ -25,7 +25,12 @@ if (builder.Configuration.GetValue("Sync:Enabled", true)) builder.Services.AddHo
 
 var app = builder.Build();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// the page changes with every image: browsers check each file again (a cheap 304 when it
+// did not change) instead of keeping an old app.js beside a new index.html
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+});
 app.MapEspLegoApi();
 app.Run();
 

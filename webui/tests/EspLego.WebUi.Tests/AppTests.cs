@@ -218,6 +218,18 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     private static StringContent Plain(string t) => new(t, Encoding.UTF8, "text/plain");
 
     [Fact]
+    public async Task The_page_files_are_checked_again_on_every_load()
+    {
+        var c = _f.CreateClient();
+        foreach (var path in new[] { "/", "/app.js", "/style.css" })
+        {
+            var r = await c.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            Assert.True(r.Headers.CacheControl?.NoCache, path);
+        }
+    }
+
+    [Fact]
     public async Task A_photo_is_read_into_a_layout_and_bad_ones_are_refused()
     {
         var c = _f.CreateClient();
