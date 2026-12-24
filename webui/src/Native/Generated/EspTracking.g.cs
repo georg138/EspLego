@@ -131,6 +131,10 @@ public static unsafe partial class EspTracking
     public static extern sbyte* esp_photo_map([NativeTypeName("const uint8_t *")] byte* rgba, [NativeTypeName("int32_t")] int w, [NativeTypeName("int32_t")] int h, [NativeTypeName("const char *")] sbyte* hints_utf8);
 
     [DllImport("esplego_tracking", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    [return: NativeTypeName("char *")]
+    public static extern sbyte* esp_photo_map_file([NativeTypeName("const uint8_t *")] byte* data, [NativeTypeName("int32_t")] int len, [NativeTypeName("const char *")] sbyte* hints_utf8);
+
+    [DllImport("esplego_tracking", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern void esp_free(void* p);
 }
 

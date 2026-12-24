@@ -9,6 +9,7 @@
 #include "api_json.h"
 #include "json_out.h"
 #include "photo.h"
+#include "photo_decode.h"
 #include "photo_json.h"
 #include "pipeline.h"
 #include "replay_csv.h"
@@ -170,6 +171,24 @@ int32_t esp_replay_file(EspPipeline* h, const char* path, float every_s, EspRepl
   }
 }
 
+namespace {
+char* photo_failed(const std::string& why) {
+  tracking::JsonOut j;
+  j.raw("{\"ok\":false,\"why\":");
+  j.str(why.c_str());
+  j.raw("}");
+  return dup(j.s);
+}
+
+char* photo_map(const photo::Image& img, const char* hints_utf8) {
+  photo::Hints hints;
+  std::string err;
+  if (!photo::parse_hints(hints_utf8 ? hints_utf8 : "", img.w, img.h, &hints, &err))
+    return photo_failed(err);
+  return dup(photo::result_json(photo::read_track(img, hints)));
+}
+}  // namespace
+
 char* esp_photo_map(const uint8_t* rgba, int32_t w, int32_t h, const char* hints_utf8) {
   if (!rgba || w < 1 || h < 1 || w > 4000 || h > 4000) return nullptr;
   try {
@@ -177,16 +196,19 @@ char* esp_photo_map(const uint8_t* rgba, int32_t w, int32_t h, const char* hints
     img.w = w;
     img.h = h;
     img.rgba.assign(rgba, rgba + size_t(w) * size_t(h) * 4);
-    photo::Hints hints;
+    return photo_map(img, hints_utf8);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+char* esp_photo_map_file(const uint8_t* data, int32_t len, const char* hints_utf8) {
+  if (!data || len < 1) return nullptr;
+  try {
+    photo::Image img;
     std::string err;
-    if (!photo::parse_hints(hints_utf8 ? hints_utf8 : "", w, h, &hints, &err)) {
-      tracking::JsonOut j;
-      j.raw("{\"ok\":false,\"why\":");
-      j.str(err.c_str());
-      j.raw("}");
-      return dup(j.s);
-    }
-    return dup(photo::result_json(photo::read_track(img, hints)));
+    if (!photo::decode_image(data, size_t(len), &img, &err)) return photo_failed(err);
+    return photo_map(img, hints_utf8);
   } catch (...) {
     return nullptr;
   }

@@ -311,7 +311,7 @@ $('#snap-file').onchange = async e => {
 // ------------------------------------------------------------------ a map from a photo
 // The photo is shrunk here (at most 1600 px) and sent as raw pixels with the corrections;
 // the server finds the track and fits LEGO pieces to it (lib/photo). Nothing is stored.
-const ph = { w: 0, h: 0, rgba: null, bitmap: null, ops: [], res: null, tool: null, busy: false, again: false, stroke: null };
+const ph = { w: 0, h: 0, rgba: null, jpeg: null, bitmap: null, ops: [], res: null, tool: null, busy: false, again: false, stroke: null };
 const PH_MAX = 1600;
 $('#ph-file').onchange = async e => {
   const f = e.target.files[0];
@@ -325,6 +325,8 @@ $('#ph-file').onchange = async e => {
     const g = c.getContext('2d');
     g.drawImage(bmp, 0, 0, ph.w, ph.h);
     ph.rgba = g.getImageData(0, 0, ph.w, ph.h).data;
+    // sent as JPEG: a tenth of the raw pixels (a slow line timed out on those)
+    ph.jpeg = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.92));
     ph.bitmap = await createImageBitmap(c);
     ph.ops = []; ph.res = null;
     const cv = $('#ph-canvas');
@@ -355,9 +357,9 @@ async function phRun() {
   $('#ph-busy').textContent = 'finding the track ...';
   try {
     const fd = new FormData();
-    fd.append('w', ph.w); fd.append('h', ph.h);
     fd.append('hints', JSON.stringify(phHints()));
-    fd.append('rgba', new Blob([ph.rgba]), 'rgba');
+    if (ph.jpeg) fd.append('image', ph.jpeg, 'photo.jpg');
+    else { fd.append('w', ph.w); fd.append('h', ph.h); fd.append('rgba', new Blob([ph.rgba]), 'rgba'); }
     const r = await fetch('/api/photo/map', { method: 'POST', body: fd });
     if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
     ph.res = await r.json();

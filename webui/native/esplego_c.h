@@ -92,6 +92,11 @@ ESP_API int32_t esp_replay_file(EspPipeline* h, const char* path_utf8, float eve
  * not); free with esp_free(). NULL on bad arguments. */
 ESP_API char* esp_photo_map(const uint8_t* rgba, int32_t w, int32_t h, const char* hints_utf8);
 
+/* The same from the photo's file (JPEG or PNG, len bytes; at most 4000 px on a side): a
+ * photo that is not one, or too large, gives {"ok":false,"why":...}. NULL on bad
+ * arguments. */
+ESP_API char* esp_photo_map_file(const uint8_t* data, int32_t len, const char* hints_utf8);
+
 ESP_API void esp_free(void* p);
 
 #ifdef __cplusplus

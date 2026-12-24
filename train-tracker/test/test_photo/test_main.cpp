@@ -14,16 +14,7 @@
 #include "pipeline.h"
 #include "replay_csv.h"
 
-// stb_image (public domain, test only): the real photo is a JPEG
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_JPEG
-#define STBI_NO_STDIO_WARNINGS
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
-#pragma GCC diagnostic ignored "-Wsign-compare"
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-#include "stb_image.h"
-#pragma GCC diagnostic pop
+#include "photo_decode.h"
 
 using tracking::FitPt;
 
@@ -279,13 +270,24 @@ static std::string data_path(const char* name) {
 // reads a piece or two as R56 where the learned map has R40, so instead of the pieces
 // the test drives on it: the recorded runs locate on it as on the learned map.
 void test_photo_real_figure8() {
-  int w = 0, h = 0, n = 0;
-  uint8_t* px = stbi_load(data_path("photo_fig8.jpg").c_str(), &w, &h, &n, 4);
-  TEST_ASSERT_NOT_NULL(px);
   photo::Image img;
-  img.w = w, img.h = h;
-  img.rgba.assign(px, px + size_t(w) * h * 4);
-  stbi_image_free(px);
+  {
+    FILE* f = fopen(data_path("photo_fig8.jpg").c_str(), "rb");
+    TEST_ASSERT_NOT_NULL(f);
+    std::vector<uint8_t> bytes;
+    uint8_t b[65536];
+    for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) bytes.insert(bytes.end(), b, b + n);
+    fclose(f);
+    std::string err;
+    TEST_ASSERT_TRUE_MESSAGE(photo::decode_image(bytes.data(), bytes.size(), &img, &err), err.c_str());
+    TEST_ASSERT_EQUAL(1381, img.w);
+    TEST_ASSERT_EQUAL(1600, img.h);
+    std::string why;  // not a photo / too large: refused, nothing decoded
+    photo::Image no;
+    TEST_ASSERT_FALSE(photo::decode_image(b, 100, &no, &why));
+    TEST_ASSERT_FALSE(photo::decode_image(bytes.data(), bytes.size(), &no, &why, 1000));
+    printf("refused: %s\n", why.c_str());
+  }
   const photo::Result r = photo::read_track(img);
   printf("real photo: ok %d (%s), width %.1f px, %.4f cm/px, %d switches, %d loops\n", r.ok,
          r.why.c_str(), r.width_px, r.k, int(r.switches.size()), int(r.fits.size()));

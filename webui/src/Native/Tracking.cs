@@ -188,4 +188,19 @@ public static unsafe class PhotoReader
             finally { EspTracking.esp_free(r); }
         }
     }
+
+    // From the photo's file (JPEG / PNG): one that is not, or too large, gives ok:false and why.
+    public static string MapFile(ReadOnlySpan<byte> file, string? hintsJson)
+    {
+        if (file.IsEmpty) throw new ArgumentException("no photo");
+        var hints = Encoding.UTF8.GetBytes((hintsJson ?? "") + "\0");
+        fixed (byte* p = file)
+        fixed (byte* hp = hints)
+        {
+            var r = EspTracking.esp_photo_map_file(p, file.Length, (sbyte*)hp);
+            if (r == null) throw new ArgumentException("esp_photo_map_file refused the photo");
+            try { return Marshal.PtrToStringUTF8((IntPtr)r) ?? ""; }
+            finally { EspTracking.esp_free(r); }
+        }
+    }
 }

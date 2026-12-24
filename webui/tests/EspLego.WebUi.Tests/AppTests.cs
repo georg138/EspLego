@@ -229,6 +229,30 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         }
     }
 
+    // As the page sends it: the photo's JPEG file (the real figure 8), not raw pixels
+    [Fact]
+    public async Task A_photo_file_is_read_and_a_file_that_is_no_photo_says_why()
+    {
+        var c = _f.CreateClient();
+        MultipartFormDataContent Form(byte[] file) => new()
+        {
+            { new StringContent(""), "hints" }, { new ByteArrayContent(file), "image", "photo.jpg" },
+        };
+        var r = await c.PostAsync("/api/photo/map", Form(File.ReadAllBytes(Repo.Data("photo_fig8.jpg"))));
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var j = JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement;
+        Assert.True(j.GetProperty("ok").GetBoolean());
+        Assert.Equal(1381, j.GetProperty("w").GetInt32());
+        Assert.Equal(2, j.GetProperty("routes").GetInt32());
+        Assert.Equal(2, j.GetProperty("switch_count").GetInt32());
+
+        r = await c.PostAsync("/api/photo/map", Form(Encoding.UTF8.GetBytes("this is not a photo at all")));
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        j = JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement;
+        Assert.False(j.GetProperty("ok").GetBoolean());
+        Assert.Contains("JPEG", j.GetProperty("why").GetString());
+    }
+
     [Fact]
     public async Task A_photo_is_read_into_a_layout_and_bad_ones_are_refused()
     {

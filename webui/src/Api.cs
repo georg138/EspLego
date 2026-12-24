@@ -6,6 +6,7 @@ namespace EspLego.WebUi;
 public static class Api
 {
     private const int MaxBody = 70 * 1024;
+    private const int MaxPhotoFile = 12 * 1024 * 1024;
 
     private static async Task<string> BodyAsync(HttpRequest req)
     {
@@ -113,13 +114,24 @@ public static class Api
         {
             if (!req.HasFormContentType) return Results.BadRequest("a multipart form expected");
             var form = await req.ReadFormAsync(ct);
+            var hints = form["hints"].ToString();
+            if (hints.Length > MaxBody) return Results.BadRequest("hints too long");
+            // the photo's file (JPEG from the page: a tenth of the raw pixels, so a slow line
+            // uploads it before the proxy gives up), decoded and checked in the native library
+            var image = form.Files["image"];
+            if (image != null)
+            {
+                if (image.Length > MaxPhotoFile) return Results.BadRequest("photo file too large");
+                var bytes = new byte[image.Length];
+                await using (var s = image.OpenReadStream()) await s.ReadExactlyAsync(bytes, ct);
+                return Results.Text(await Task.Run(() => EspLego.Native.PhotoReader.MapFile(bytes, hints), ct),
+                                    "application/json", Encoding.UTF8);
+            }
             if (!int.TryParse(form["w"], out var w) || !int.TryParse(form["h"], out var h) ||
                 w < 64 || h < 64 || w > 1600 || h > 1600)
                 return Results.BadRequest("w and h: 64..1600");
             var file = form.Files["rgba"];
             if (file == null || file.Length != (long)w * h * 4) return Results.BadRequest("rgba: w x h x 4 bytes");
-            var hints = form["hints"].ToString();
-            if (hints.Length > MaxBody) return Results.BadRequest("hints too long");
             var buf = new byte[file.Length];
             await using (var s = file.OpenReadStream()) await s.ReadExactlyAsync(buf, ct);
             var json = await Task.Run(() => EspLego.Native.PhotoReader.Map(buf, w, h, hints), ct);

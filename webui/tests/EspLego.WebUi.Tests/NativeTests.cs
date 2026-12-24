@@ -105,6 +105,53 @@ public class NativeTests
         Assert.Throws<ObjectDisposedException>(() => p.State());
     }
 
+    // A photo of an oval (4 straights, 8 R40 each way round), drawn here: one loop, no
+    // switches; and an empty floor gives no layout, saying why.
+    internal static byte[] OvalPhoto(int w, int h, bool track = true)
+    {
+        var px = new byte[w * h * 4];
+        const double ppc = 5, half = 51.2 / 2, r = 32;
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                double X = (x - w / 2.0) / ppc, Y = (y - h / 2.0) / ppc;
+                var d = Math.Abs(Math.Sqrt(Math.Pow(Math.Max(Math.Abs(X) - half, 0), 2) + Y * Y) - r);
+                var on = track && d < 3.2;
+                var i = (y * w + x) * 4;
+                px[i] = (byte)(on ? 90 : 180); px[i + 1] = (byte)(on ? 90 : 140);
+                px[i + 2] = (byte)(on ? 95 : 100); px[i + 3] = 255;
+            }
+        return px;
+    }
+
+    [Fact]
+    public void A_photo_of_an_oval_gives_a_frozen_one_loop_layout()
+    {
+        var j = JsonDocument.Parse(PhotoReader.Map(OvalPhoto(900, 600), 900, 600, "")).RootElement;
+        Assert.True(j.GetProperty("ok").GetBoolean(), j.GetProperty("why").GetString());
+        Assert.Equal(1, j.GetProperty("routes").GetInt32());
+        Assert.Equal(0, j.GetProperty("switch_count").GetInt32());
+        Assert.Equal("s4 R8 s4 R8", j.GetProperty("loops")[0].GetProperty("pieces").GetString());
+        Assert.StartsWith("frozen 1\n", j.GetProperty("layout").GetString());
+        Assert.True(j.GetProperty("geometry").GetProperty("lines").GetArrayLength() > 0);
+
+        var empty = JsonDocument.Parse(PhotoReader.Map(OvalPhoto(300, 200, false), 300, 200, null)).RootElement;
+        Assert.False(empty.GetProperty("ok").GetBoolean());
+        Assert.False(string.IsNullOrEmpty(empty.GetProperty("why").GetString()));
+        var bad = JsonDocument.Parse(PhotoReader.Map(OvalPhoto(300, 200), 300, 200, "{\"track\":5}")).RootElement;
+        Assert.False(bad.GetProperty("ok").GetBoolean());
+        Assert.Throws<ArgumentException>(() => PhotoReader.Map(new byte[10], 300, 200, ""));
+    }
+}
+
+// Alone, after the parallel tests: RSS is the whole process's, and a photo test running
+// beside it (large buffers) counted as a leak here.
+[CollectionDefinition("Serial", DisableParallelization = true)]
+public class SerialCollection;
+
+[Collection("Serial")]
+public class LeakTests
+{
     [Fact]
     public void A_hundred_pipelines_do_not_leak()
     {
@@ -145,42 +192,4 @@ public class NativeTests
     }
     [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "mallinfo2")]
     private static extern MallInfo MallInfo2();
-
-    // A photo of an oval (4 straights, 8 R40 each way round), drawn here: one loop, no
-    // switches; and an empty floor gives no layout, saying why.
-    internal static byte[] OvalPhoto(int w, int h, bool track = true)
-    {
-        var px = new byte[w * h * 4];
-        const double ppc = 5, half = 51.2 / 2, r = 32;
-        for (var y = 0; y < h; y++)
-            for (var x = 0; x < w; x++)
-            {
-                double X = (x - w / 2.0) / ppc, Y = (y - h / 2.0) / ppc;
-                var d = Math.Abs(Math.Sqrt(Math.Pow(Math.Max(Math.Abs(X) - half, 0), 2) + Y * Y) - r);
-                var on = track && d < 3.2;
-                var i = (y * w + x) * 4;
-                px[i] = (byte)(on ? 90 : 180); px[i + 1] = (byte)(on ? 90 : 140);
-                px[i + 2] = (byte)(on ? 95 : 100); px[i + 3] = 255;
-            }
-        return px;
-    }
-
-    [Fact]
-    public void A_photo_of_an_oval_gives_a_frozen_one_loop_layout()
-    {
-        var j = JsonDocument.Parse(PhotoReader.Map(OvalPhoto(900, 600), 900, 600, "")).RootElement;
-        Assert.True(j.GetProperty("ok").GetBoolean(), j.GetProperty("why").GetString());
-        Assert.Equal(1, j.GetProperty("routes").GetInt32());
-        Assert.Equal(0, j.GetProperty("switch_count").GetInt32());
-        Assert.Equal("s4 R8 s4 R8", j.GetProperty("loops")[0].GetProperty("pieces").GetString());
-        Assert.StartsWith("frozen 1\n", j.GetProperty("layout").GetString());
-        Assert.True(j.GetProperty("geometry").GetProperty("lines").GetArrayLength() > 0);
-
-        var empty = JsonDocument.Parse(PhotoReader.Map(OvalPhoto(300, 200, false), 300, 200, null)).RootElement;
-        Assert.False(empty.GetProperty("ok").GetBoolean());
-        Assert.False(string.IsNullOrEmpty(empty.GetProperty("why").GetString()));
-        var bad = JsonDocument.Parse(PhotoReader.Map(OvalPhoto(300, 200), 300, 200, "{\"track\":5}")).RootElement;
-        Assert.False(bad.GetProperty("ok").GetBoolean());
-        Assert.Throws<ArgumentException>(() => PhotoReader.Map(new byte[10], 300, 200, ""));
-    }
 }
